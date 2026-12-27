@@ -12,7 +12,7 @@ Unsplit lets both systems draw from the same free space, so you can stop guessin
 
 The example shows usable space before installing the game, after [storage reserves](#how-shared-free-space-works).
 
-**Alpha 32** · [Release notes and recovery](docs/ALPHA.md) · [GitHub pre-releases](https://github.com/Syraxius/unsplit/releases) · [Help test on a spare PC](qualification/RELEASE.md)
+**Alpha 32** · [Release notes and recovery](docs/ALPHA.md) · [GitHub pre-releases](https://github.com/Syraxius/unsplit/releases)
 
 Only use a published installer on backed-up test hardware. If the releases page is empty, qualification is still underway. The Windows app is unsigned. Check GitHub build provenance before running it.
 

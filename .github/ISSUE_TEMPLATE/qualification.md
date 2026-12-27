@@ -1,5 +1,5 @@
 ---
-name: Independent lab result
+name: Qualification report
 about: Submit a reviewed and redacted summary for one fixture
 ---
 For Windows releases, use qualification/RELEASE.md and post the redacted JSON as a separate comment. For research fixtures, follow qualification/README.md. Never attach raw system logs, credentials, identifiers or disk images.

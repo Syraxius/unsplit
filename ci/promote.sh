@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 [[ "$GITHUB_REPOSITORY" == Syraxius/unsplit && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$GITHUB_ACTOR_ID" == 8336849 && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
-for field in "$BUILD_RUN" "$OWNER_RESULT" "$INDEPENDENT_RESULT" "$LAB_RESULT"; do
+for field in "$BUILD_RUN" "$OWNER_RESULT" "$LAB_RESULT"; do
     [[ "$field" =~ ^[1-9][0-9]{0,18}$ ]] || exit 1
 done
 api="repos/$GITHUB_REPOSITORY"
@@ -14,7 +14,6 @@ review=$(mktemp -d)
 trap 'rm -rf -- "$review"' EXIT
 gh api "$api/actions/runs/$BUILD_RUN" >"$review/run.json"
 gh api "$api/issues/comments/$OWNER_RESULT" >"$review/owner.json"
-gh api "$api/issues/comments/$INDEPENDENT_RESULT" >"$review/independent.json"
 gh api "$api/issues/comments/$LAB_RESULT" >"$review/lab.json"
 gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n qualification-only -D "$review/assets"
 python3 -IB ci/gate.py "$review/assets" "$GITHUB_SHA" --review "$review"
@@ -34,8 +33,8 @@ sed -E -e "s@]\\(([^./:)][^/:)]+[.]md[^)]*)\\)@]($base/docs/\\1)@g" \
     -e "s@]\\(\\.\\./([^:)]+)\\)@]($base/\\1)@g" docs/ALPHA.md >"$review/notes"
 printf '\nSource commit `%s`\n\nInstaller SHA-256 `%s`\n' "$GITHUB_SHA" \
     "$(sha256sum "$review/assets/Unsplit-Setup.exe" | cut -d' ' -f1)" >>"$review/notes"
-for role in owner independent lab; do
-    jq -r '"- [" + .user.login + " qualification report](" + .html_url + ")"' "$review/$role.json" >>"$review/notes"
+for role in owner lab; do
+    jq -r --arg role "$role" '"- [" + $role + " qualification report](" + .html_url + ")"' "$review/$role.json" >>"$review/notes"
 done
 gh release create "$tag" -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
     --title "Unsplit $tag" --notes-file "$review/notes" "$review"/assets/*

@@ -1,0 +1,21 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ -e /phase ] || exit 1
+export PATH=/bin
+set -eu
+trap 'echo "FAIL shutdown"; poweroff -f' EXIT
+n=$(cat /phase)
+for m in host proc sys dev; do mkdir "/$m"; mount -o move "/old/$m" "/$m"; done
+umount /old
+/bin/e2fsck -fn /dev/loop0
+losetup -d /dev/loop0
+case "$n" in
+    install|check|shell) echo "LINUX-$n" >/host/Unsplit/LINUX.OK ;;
+    *) echo "LINUX-$n" >"/host/Unsplit/L$n.TXT" ;;
+esac
+sync
+umount /host
+dmsetup remove windows
+dmsetup remove view
+echo "PASS Linux $n"
+trap - EXIT
+poweroff -f

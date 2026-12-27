@@ -1,0 +1,118 @@
+Unsplit encrypted desktop development record, 2026-12-20 UTC
+Only disposable, isolated QEMU/KVM guests. No hardware qualification.
+Intel x86-64, OVMF, swtpm, private signing keys, 4 vCPUs, 6144 MiB RAM.
+Windows 11 Enterprise LTSC Evaluation in Audit Mode, Linux Mint 22.3 Cinnamon
+and Ubuntu 24.04.4 Desktop ISO filesystems with lab-specific autologin.
+See README.md for fixtures, input pins and the security limits.
+
+Earlier development runs, excluded from clean-success counts
+* An initial desktop test missed its user receipt. The slot file needed
+  readable permissions. The manager did not activate the failed VM.
+* A segmented development run prepared the separate Mint disk, installed
+  Windows and verified startup with no key disk. The TPM refused the negative
+  control. The read-only import and checksum pass completed. Ubuntu was
+  deployed. Mint ran Cinnamon, Calculator and the 32 MiB file test. Shutdown
+  checked ext4 and unmounted NTFS, then stalled during BitLocker close.
+  The harness terminated that guest. No clean shutdown is claimed.
+* The same development fixture retained temporary signing keys to rebuild
+  the boot image. The normal runner unlinks its test signing keys.
+  Subsequent boots stopped before unlocking. The policy digest had changed.
+  The virtual dbx had grown from 76 to 17912 bytes. Its contents exactly
+  matched the template plus the desktop update. The follow-up Windows
+  attempt produced no verification receipt. Recovery remains unverified.
+* Both pinned desktop images contain the same update. The revised builder
+  includes those revocations in new virtual firmware before provisioning
+  Windows. Shutdown removes only the checked, unmounted mapping without
+  waiting on a stopped udev service.
+* The Ubuntu-only run built before the shutdown change started GNOME and
+  Calculator and passed its scratch sample, then stalled at the same point.
+  It was terminated with no active generation. Desktop sessions also
+  produced service warnings in the live ISO userspaces (including SSSD).
+
+Intermediate manager trial with the virtual revocations prepared up front
+* Windows and Ubuntu passed the original first-install test. The manager
+  then ran a separate Mint migration on a copy. The source passed e2fsck,
+  rsync checksum and metadata comparison. All six encrypted desktop boots
+  (including Ubuntu at installation) passed their checked shutdown. Both
+  saved checksums survived, including Mint's alternate kernel and return.
+* Windows reported Secure Boot and BitLocker protection on and all six
+  Linux messages in order. Get-Item could not find the Mint image. This
+  failed the transaction. The manager retained the earlier generation.
+* A separate Windows diagnostic boot on this failed test copy listed both
+  80 GiB images as sparse. Opening either by name with fsutil returned
+  error 665. Read-only CHKDSK exited 0. The initial install has since been
+  strengthened to require a direct Windows open of the Ubuntu image too.
+* A first packing prototype was stopped before completing setup when a
+  small file test found that creating the output via dd could allocate
+  the full logical length. The revised procedure first sizes the sparse
+  output explicitly, then copies without truncating and compares all bytes.
+
+6 GiB NTFS3 control under Windows PE, 524288 alternating data/hole pairs
+The scattered image used 4194304 sectors and the packed copy 8388608.
+All bytes matched. The Windows sparse queries succeeded for both images.
+Windows PE read the packed file. This workload did not reproduce error 665.
+The earlier 2 GiB controls with 32768 and 131072 pairs also succeeded.
+
+80 GiB logical Ubuntu ext4 control under Windows PE
+After trim and an ext4 reservation, Linux reported 8750592 sectors for
+the original and 8878344 for the packed image. The byte comparison before
+trim passed. Windows PE queried both files and read the packed image.
+This test used only the Ubuntu minimal ISO layer. Neither the cause of
+the earlier error nor immunity to future fragmentation is established.
+
+Revised packing and trim settings in the encrypted manager
+Ubuntu staged and packed allocation in 512-byte sectors 12843336 -> 13062144
+Mint staged and packed allocation in 512-byte sectors   17967880 -> 18247680
+The one-time dd passes took about 45 and 47 seconds respectively in this
+VM, excluding byte comparison, file import and all other steps. Repeated
+shutdown times varied, with some Ubuntu sessions taking about 90 seconds
+longer than others. No native performance or durability claim follows.
+
+Removal scope
+The first Windows removal attempt could not look up the temporary ESP
+drive letter with Get-Volume. It stopped at the identity check and left
+the selected VM unchanged. The retest used a new copy with just the lab
+startup helper updated inside Windows, after comparing the embedded
+version. The new helper checks the mounted label, FAT32 and Windows
+loader. It also removes the emergency allocation. The manager used the
+same identity, deletion, two-boot verification and activation checks as
+the source in this archive. This was a staged development retest, not a
+single fresh run of the final source. No physical ESP or TPM was used.
+
+Revised Windows-first manager experiment
+QEMU uses one new 80 GiB virtual disk per generation. Each Linux root
+has a logical size of 80 GiB. The manager retains previously checked
+whole VM states. Free-space counts below are in KiB, NTFS then ext4.
+All reported application hashes are from disposable random samples.
+
+1. Install
+PASS virtual dbx prepared before Windows and TPM enrollment
+PASS Windows without external key
+PASS enrollment, external key disconnected, unauthorized policy refused
+PASS Ubuntu GNOME deployment
+PASS xb gnome-shell 6.8.0-31-lowlatency fc3ab8d9e6fc1d3d1e1b53447fe8f4b105ee46dae56951baba26681a0c69cf27 free KiB 64709964 64447884
+PASS Windows Ubuntu sparse image
+PASS Windows receipt accepted and one desktop session committed
+
+2. Migrate the synthetic Mint disk
+PASS separate Mint source
+PASS offline Mint import and file checks
+PASS xa cinnamon 6.8.0-31-generic b59c88ac3c5b6df9a18ef8d321aabe210e593f0ff42cbefcc96a3f7aa192ca82 free KiB 55503540 55241392
+PASS xb gnome-shell 6.8.0-31-lowlatency fc3ab8d9e6fc1d3d1e1b53447fe8f4b105ee46dae56951baba26681a0c69cf27 free KiB 55456052 55194228
+PASS upgrade cinnamon 6.8.0-31-lowlatency b59c88ac3c5b6df9a18ef8d321aabe210e593f0ff42cbefcc96a3f7aa192ca82 free KiB 55439080 55176960
+PASS xb gnome-shell 6.8.0-31-lowlatency fc3ab8d9e6fc1d3d1e1b53447fe8f4b105ee46dae56951baba26681a0c69cf27 free KiB 55423320 55161200
+PASS xa cinnamon 6.8.0-31-generic b59c88ac3c5b6df9a18ef8d321aabe210e593f0ff42cbefcc96a3f7aa192ca82 free KiB 55406696 55144588
+PASS Windows Secure Boot, BitLocker, handoffs, sparse files and CHKDSK
+PASS dual VM with six checked desktop sessions
+
+3. Verify again from a separate generation
+PASS xa cinnamon 6.8.0-31-generic b59c88ac3c5b6df9a18ef8d321aabe210e593f0ff42cbefcc96a3f7aa192ca82 free KiB 55384592 55122472
+PASS xb gnome-shell 6.8.0-31-lowlatency fc3ab8d9e6fc1d3d1e1b53447fe8f4b105ee46dae56951baba26681a0c69cf27 free KiB 55368860 55106748
+PASS upgrade cinnamon 6.8.0-31-lowlatency b59c88ac3c5b6df9a18ef8d321aabe210e593f0ff42cbefcc96a3f7aa192ca82 free KiB 55352368 55090248
+PASS xb gnome-shell 6.8.0-31-lowlatency fc3ab8d9e6fc1d3d1e1b53447fe8f4b105ee46dae56951baba26681a0c69cf27 free KiB 55339400 55077284
+PASS xa cinnamon 6.8.0-31-generic b59c88ac3c5b6df9a18ef8d321aabe210e593f0ff42cbefcc96a3f7aa192ca82 free KiB 55323020 55060876
+PASS Windows Secure Boot, BitLocker, handoffs, sparse files and CHKDSK
+
+4. Remove in a VM copy and restore the verified dual selection
+PASS Windows-only lab boot after removal
+PASS rollback status exactly matched pre-removal status

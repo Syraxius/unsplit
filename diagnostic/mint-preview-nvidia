@@ -1,0 +1,35 @@
+# Only the signed preview runs this script. The two in-memory trees share
+# the same module paths, aliases and dependencies as the installed driver.
+step "Preparing signed NVIDIA drivers in memory"
+[ "$native" = /mint-stage ] && [ "$release" = 7.0.0-44-generic ] &&
+    grep -q '^tmpfs /mint-stage tmpfs rw,' /proc/mounts &&
+    grep -q '^overlay /newroot overlay rw,' /proc/mounts &&
+    grep -q "^$loop $lower ext4 ro," /proc/mounts || stop "Missing read-only Mint preview."
+
+for base in "$native" /newroot; do
+    d=$base
+    for part in usr lib modules "$release" updates dkms; do
+        d=$d/$part
+        [ -d "$d" ] && [ ! -L "$d" ] || stop "Unexpected Mint driver directory."
+    done
+done
+modules="nvidia.ko nvidia-drm.ko nvidia-modeset.ko nvidia-uvm.ko nvidia-peermem.ko"
+path=usr/lib/modules/$release/updates/dkms
+for mod in $modules; do
+    for file in "$native/$path/$mod" "/newroot/$path/$mod"; do
+        [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c %h "$file")" = 1 ] ||
+            stop "Unexpected Mint driver file."
+    done
+    /bin/cmp -s "$native/$path/$mod" "/newroot/$path/$mod" ||
+        stop "Mint's installed drivers and startup image differ."
+done
+for base in "$native" /newroot; do
+    for mod in $modules; do
+        file=$base/$path/$mod
+        rm "$file"
+        cp "/canonical/$mod" "$file"
+        chmod 644 "$file"
+        /bin/cmp -s "/canonical/$mod" "$file" || stop "Driver copy failed."
+    done
+done
+echo "$release" >/run/unsplit-canonical

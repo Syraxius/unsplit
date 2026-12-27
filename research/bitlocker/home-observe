@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+[ "$(cat /sys/class/dmi/id/product_name)" = UnsplitFixture ]
+exec >/dev/ttyS0 2>&1
+phase=startup
+trap 'echo "FAIL Mint desktop $phase" || true; systemctl poweroff' EXIT
+echo 'LAB waiting for Cinnamon'
+id=$(id -u labuser)
+for i in $(seq 1 115); do
+    if pgrep -u "$id" -x cinnamon >/dev/null && pgrep -u "$id" -x gnome-calculato >/dev/null; then
+        phase=mounts
+        grep '^/dev/loop0 / ext4 rw,' /proc/mounts
+        grep ' /run/initramfs/outer ntfs3 rw,' /proc/mounts
+        part=$(cat /run/initramfs/bound-part)
+        token=$(cat /run/initramfs/bound-root)
+        [ "$(cat /run/initramfs/outer/active)" = "$token" ]
+        phase=persistence
+        cd /home/labuser
+        if [ -e /run/initramfs/outer/desktop-ok ]; then
+            [ "$(cat proof)" = "$part" ]
+            echo 'PASS previous Mint write'
+        else
+            runuser -u labuser -- sh -c 'cat >proof' </run/initramfs/bound-part
+        fi
+        echo "$token" >/run/initramfs/outer/desktop-ok
+        sync
+        echo 'PASS Mint Cinnamon and Calculator'
+        trap - EXIT
+        systemctl poweroff
+        exit 0
+    fi
+    sleep 1
+done
+systemctl --failed --no-pager
+journalctl -b -u lightdm --no-pager | tail -12
+exit 1

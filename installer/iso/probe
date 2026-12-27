@@ -1,0 +1,73 @@
+#!/bin/sh
+# One-shot test only. Loaded from the paired boot image into /run.
+# Never create a login, open a port, or modify the persistent boot order.
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 077
+report=/var/lib/unsplit/native-report
+finish() {
+    trap - EXIT
+    sync
+    systemctl --no-block reboot
+}
+trap finish EXIT
+[ -d /var/lib/unsplit ] && [ ! -L /var/lib/unsplit ] || exit 1
+set -C
+exec >"$report" 2>&1 || exit 1
+echo 'UNSPLIT-ISO-PROBE 1'
+cat /proc/sys/kernel/random/boot_id
+uname -r
+cat /sys/class/dmi/id/product_name
+grep '^PRETTY_NAME=' /usr/lib/os-release
+findmnt -n -o SOURCE,FSTYPE,OPTIONS /
+cat /run/initramfs/device
+sync -f "$report"
+# Some display managers activate the target before the greeter session
+# finishes opening. Keep the same deadline and allow the desktop to settle.
+graphical_session_ready() {
+    for session in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+        fields=$(loginctl show-session "$session" -p Class -p State -p Type -p Active 2>/dev/null) || continue
+        printf '%s\n' "$fields" | grep -Eq '^Class=(greeter|user)$' || continue
+        printf '%s\n' "$fields" | grep -Eq '^Type=(x11|wayland)$' || continue
+        printf '%s\n' "$fields" | grep -qx Active=yes || continue
+        printf '%s\n' "$fields" | grep -qx State=active && return 0
+    done
+    return 1
+}
+console_only=no
+i=0
+while [ "$i" -lt 60 ]; do
+    if systemctl is-active --quiet display-manager.service && systemctl is-active --quiet graphical.target; then
+        sleep 10
+        if [ "$console_only" = no ]; then
+            while [ "$i" -lt 60 ] && ! graphical_session_ready; do
+                sleep 1
+                i=$((i+1))
+            done
+        fi
+        break
+    fi
+    sleep 1
+    i=$((i+1))
+done
+echo "waited=$i"
+for unit in graphical.target display-manager.service systemd-udevd.service dbus.service; do
+    echo "$unit=$(systemctl is-active "$unit")"
+done
+loginctl list-sessions --no-legend --no-pager
+for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do
+    loginctl show-session "$s" -p Class -p State -p Type -p Active
+done
+for device in /sys/bus/pci/devices/*; do
+    class=$(cat "$device/class")
+    case "$class" in
+        0x03*|0x02*|0x04*|0x01*) echo "PCI $class $(cat "$device/vendor") $(cat "$device/device") $(basename "$(readlink "$device/driver")")";;
+    esac
+done
+for output in /sys/class/drm/card*-*/status; do
+    [ -r "$output" ] || continue
+    echo "$output $(cat "$output") $(cat "${output%/*}/enabled")"
+done
+systemctl --failed --no-legend --no-pager
+journalctl -b --no-pager -u display-manager.service -n 12
+echo "UNSPLIT-ISO-PROBE COMPLETE"

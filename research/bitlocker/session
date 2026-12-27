@@ -1,0 +1,23 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ -f /shutdown/id ] || exit 1
+set -eu
+trap 'echo "FAIL session"; poweroff -f' EXIT
+test "$(cat /slot)" = "$(cat /shutdown/id)"
+grep '^/dev/loop0 / ext4 rw,' /proc/mounts
+grep '^/dev/dm-0 /host ntfs3 rw,' /proc/mounts
+if test -e /keep; then
+    sha256sum -c /keep.sha
+else
+    dd if=/dev/urandom of=/keep bs=1M count=1 conv=fsync
+    sha256sum /keep >/keep.sha
+fi
+echo "PASS root=$(cat /slot) kernel=$(uname -r) Alpine=$(cat /etc/alpine-release)"
+sha256sum /keep
+if test -f /shutdown/capacity; then
+    . /shutdown/capacity
+    measure_space
+    sha256sum -c /keep.sha >/dev/null
+fi
+cd /shutdown
+/bin/busybox pivot_root . old
+exec /bin/busybox sh /finish

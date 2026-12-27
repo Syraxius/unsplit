@@ -1,0 +1,256 @@
+#!/bin/busybox sh
+# PID 1. Profile is sealed into the loader. There is no shell or device override.
+export PATH=/bin LC_ALL=C HOME=/tmp
+/bin/busybox --install -s /bin 2>/dev/null
+set -eu
+set -o pipefail
+umask 077
+. /profile
+disk=/dev/nvme0n1
+win=/dev/nvme0n1p3
+mint=/dev/nvme0n1p5
+pool=/run/unsplit/host
+lower=/run/unsplit/lower
+dest="$pool/Unsplit-$token"
+img="$dest/mint.ext4"
+loop=
+phase=initialization
+step() { phase="$*"; printf '\n  UNSPLIT 08    %s\n' "$phase"; }
+stop() { echo "  $*"; exit 1; }
+mounted() { grep -qs " $1 " /proc/self/mounts; }
+detach() {
+    if mounted "$lower"; then /bin/umount -n "$lower" || return 1; fi
+    if [ -n "$loop" ]; then /bin/losetup -d "$loop" || return 1; loop=; fi
+}
+cleanup() {
+    trap - EXIT
+    set +e
+    printf '\n  STOP 08    %s\n' "$phase"
+    echo "  Leave USB and AC connected during cleanup."
+    /bin/sync
+    if mounted /newroot; then /bin/umount -n /newroot; fi
+    if mounted /src; then /bin/umount -n /src; fi
+    if mounted /usb; then /bin/umount -n /usb; fi
+    if ! detach || { mounted "$pool" && ! /bin/umount -n "$pool"; }; then
+        echo "  WARNING - could not detach storage. Check Windows before any retry."
+    fi
+    /bin/sync
+    echo "  Photograph this screen. After power-off remove USB and boot original Mint."
+    sleep "$delay"
+    poweroff -f
+    while :; do sleep 60; done
+}
+delay=120
+trap cleanup EXIT
+/bin/mount -n -t devtmpfs devtmpfs /dev
+/bin/mount -n -t proc proc /proc
+/bin/mount -n -t sysfs sysfs /sys
+/bin/mount -n -t tmpfs -o mode=755,nosuid,nodev,size=40% tmpfs /run
+mkdir -p "$pool" "$lower" /run/unsplit/upper /run/unsplit/work
+ln -s /proc/self/mounts /etc/mtab
+[ "$(uname -r)" = "$release" ] && [ -d /sys/firmware/efi ] || stop "Expected UEFI and pinned Mint kernel."
+if [ "$lab" = 1 ]; then
+    model=UnsplitLab08
+    delay=1
+    cap=268435456
+    reserve=134217728
+else
+    model="ROG Zephyrus M16 GU604VI"
+    cap=137438953472
+    reserve=42949672960
+fi
+[ "$(cat /sys/class/dmi/id/product_name)" = "$model" ] || stop "Wrong machine."
+step "Checking paired USB and internal layout. No writes yet."
+while read -r mod; do insmod "$mod"; done </load
+i=0
+until [ -b /dev/sda1 ] && [ -b "$mint" ]; do
+    i=$((i+1))
+    [ "$i" -lt 35 ] || stop "Missing disk or USB."
+    sleep 1
+done
+sleep 2
+[ "$(cat /sys/class/block/sda/removable)" = 1 ] || stop "Expected removable USB."
+case "$(readlink -f /sys/class/block/sda)" in */usb*/*) ;; *) stop "Wrong bus." ;; esac
+set -- /sys/class/block/sd*
+[ "$#" = 2 ] || stop "Unplug other disks."
+set -- /sys/class/block/nvme*
+[ "$#" = 8 ] || stop "Expected one NVMe disk and seven partitions."
+protect() {
+    /bin/blockdev --setro "$1"
+    [ "$(/bin/blockdev --getro "$1")" = 1 ] || stop "Read-only protection failed."
+}
+protect /dev/sda
+protect /dev/sda1
+for i in 1 2 3 4 5 6 7; do protect "$disk"p"$i"; done
+case "${reuse_only:-}" in
+    1) protect "$disk" ;;
+    0) ;;
+    *) stop "Invalid trial profile." ;;
+esac
+/bin/mount -n -t vfat -o ro,noexec,nosuid,nodev /dev/sda1 /usb
+[ "$(/bin/sha256sum /usb/UNSPLIT6/PAIR.ID | cut -d' ' -f1)" = "$pair" ] || stop "Pairing failed."
+field() { /bin/blkid -p -s "$2" -o value "$1" | tr A-Z a-z; }
+{
+    echo "$pair"
+    cat /sys/class/block/nvme0n1/size
+    field "$disk" PTUUID
+    for i in 1 2 3 4 5 6 7; do
+        cat /sys/class/block/nvme0n1p"$i"/start /sys/class/block/nvme0n1p"$i"/size
+        field "$disk"p"$i" PART_ENTRY_UUID
+        field "$disk"p"$i" PART_ENTRY_TYPE
+    done
+    field "$win" UUID
+    field "$mint" UUID
+} >/tmp/layout
+[ "$(/bin/sha256sum /tmp/layout | cut -d' ' -f1)" = "$layout" ] || stop "Disk or partition mismatch."
+[ "$(field "$win" TYPE)" = ntfs ] && [ "$(field "$mint" TYPE)" = ext4 ] || stop "Unexpected filesystem."
+on_ac() {
+    if [ "$lab" = 1 ]; then return; fi
+    for supply in /sys/class/power_supply/*; do
+        if [ "$(cat "$supply/type")" = Mains ] && [ "$(cat "$supply/online")" = 1 ]; then return 0; fi
+    done
+    stop "Connect the AC adapter."
+}
+on_ac
+step "Checking Windows read-only"
+windows_ro() {
+    protect "$win"
+    /bin/ntfs-3g.probe --readonly "$win" || stop "NTFS read probe failed."
+    /bin/ntfsinfo -m "$win" >/tmp/volume
+    grep -Eq 'Volume Flags:[[:space:]]+0x0000[[:space:]]*$' /tmp/volume || stop "Unexpected NTFS flags."
+    /bin/mount -n -t ntfs3 -o ro,noexec,nosuid,nodev,noatime "$win" "$pool"
+    /bin/trial-hibernation "$pool" || stop "Windows hibernation check blocked startup."
+    if [ "$lab" = 0 ]; then
+        [ -d "$pool/Windows/System32" ] && [ -d "$pool/Users" ] || stop "Windows not found."
+    fi
+}
+windows_ro
+space() {
+    avail=$(/bin/df -B1 --output=avail "$pool" | tail -1)
+    need=$((cap+reserve))
+    if [ "$avail" -lt "$need" ]; then
+        stop "Free another $(((need-avail+1048575)/1048576)) MiB in Windows."
+    fi
+}
+clean_ext4() {
+    /bin/dumpe2fs -h "$1" >/tmp/super 2>/dev/null
+    grep -Eq '^Filesystem state:[[:space:]]+clean$' /tmp/super || stop "Unclean ext4."
+    if grep -qw needs_recovery /tmp/super; then stop "Journal recovery required."; fi
+    /bin/e2fsck -fn "$1" || stop "Offline ext4 check failed."
+}
+attach_ro() {
+    [ -f "$img" ] && [ ! -L "$img" ] && [ "$(stat -c%s "$img")" = "$cap" ] || stop "Invalid image."
+    loop=$(/bin/losetup -r -f --show "$img")
+    [ "$(/bin/blockdev --getro "$loop")" = 1 ] || stop "Expected read-only loop."
+    clean_ext4 "$loop"
+    /bin/mount -n -t ext4 -o ro,noload,noatime "$loop" "$lower"
+}
+verify() {
+    # The code and interpreter both come from the loader, never the measured roots.
+    /bin/busybox env -i PYTHONHOME=/verify LC_ALL=C PATH=/bin \
+        /verify/lib/ld-linux-x86-64.so.2 --library-path /verify/lib \
+        /verify/python -sSB /verify/check.pyz "$@"
+}
+printf '%s\n' "$token" >/tmp/complete
+if [ -e "$dest" ] || [ -L "$dest" ]; then
+    [ -d "$dest" ] && [ ! -L "$dest" ] && [ -f "$dest/complete" ] && [ ! -L "$dest/complete" ] &&
+        /bin/cmp -s /tmp/complete "$dest/complete" || stop "Partial trial found. No overwrite."
+    /bin/umount -n /usb
+    step "Existing verified trial. Read-only boot."
+else
+    [ "$reuse_only" = 0 ] || stop "Existing copy required. No writes."
+    step "Checking Windows approval, free space and original Mint"
+    [ -f /usb/ARM08.TXT ] && [ "$(stat -c%s /usb/ARM08.TXT)" = 75 ] || stop "Missing Windows preparation."
+    stamp=$(cut -d' ' -f2 /usb/ARM08.TXT)
+    echo "$stamp" | grep -Eq '^[1-9][0-9]{9}$' || stop "Invalid time."
+    printf '%s %s' "$token" "$stamp" >/tmp/receipt
+    /bin/cmp -s /tmp/receipt /usb/ARM08.TXT || stop "Wrong approval."
+    /bin/umount -n /usb
+    space
+    clean_ext4 "$mint"
+    /bin/mount -n -t ext4 -o ro,noload,noatime,nodev,nosuid,noexec "$mint" /src
+    # A fresh migration needs time before Windows writes and the approval check.
+    # On a read-only repeat boot leave all clock handling to Mint itself.
+    /bin/trial-clock /src || stop "Cannot initialize time from original Mint. No writes."
+    age=$(($(date +%s)-stamp))
+    [ "$age" -ge -300 ] && [ "$age" -le 86400 ] || stop "Expired approval or RTC mismatch."
+    [ -f /src/sbin/init ] && [ -d /src/etc ] || stop "Missing init."
+    grep -qx 'ID=linuxmint' /src/usr/lib/os-release
+    grep -qx 'VERSION_ID="22.3"' /src/usr/lib/os-release
+    [ -d "/src/usr/lib/modules/$release" ]
+    [ "$(/bin/sha256sum "/src/boot/vmlinuz-$release" | cut -d' ' -f1)" = "$(cat /kernel.sha256)" ]
+    awk '!/^#/ && NF { if ($2=="/" && $3=="ext4") r++; else if ($2=="/boot/efi" && $3=="vfat") e++; else bad=1 }
+        END { exit bad || r!=1 || e!=1 }' /src/etc/fstab
+    [ ! -s /src/etc/crypttab ] || stop "Unexpected encrypted mount."
+    used=$(/bin/df -B1 --output=used /src | tail -1)
+    [ "$used" -lt "$((cap*9/10))" ] || stop "Mint exceeds staging limit."
+    verify source "$(field "$mint" UUID)" || stop "Invalid original Mint baseline. No writes."
+    /bin/umount -n "$pool"
+    on_ac
+    step "Creating a new image on C. Keep AC connected until the desktop appears."
+    /bin/blockdev --setrw "$win"
+    /bin/ntfs-3g.probe --readwrite "$win" || stop "Windows is unsafe for writing."
+    /bin/mount -n -t ntfs3 -o rw,sparse,nodev,nosuid,noexec,noatime "$win" "$pool"
+    /bin/trial-hibernation "$pool" || stop "Windows hibernation check blocked startup."
+    space
+    mkdir "$dest"
+    (set -C; : >"$img")
+    [ -f "$img" ] && [ ! -L "$img" ] || stop "Expected new regular file."
+    /bin/truncate -s "$cap" "$img"
+    /bin/mke2fs -q -t ext4 -F -b 4096 -m 1 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$img"
+    loop=$(/bin/losetup -f --show "$img")
+    /bin/mount -n -t ext4 -o rw,nodev,nosuid,noexec,noatime "$loop" "$lower"
+    step "Copying Mint and home. This can take a while."
+    # Directory and symlink times can differ within one second on ext4.
+    /bin/rsync -aHAXxS --modify-window=-1 --numeric-ids --info=progress2 --no-inc-recursive /src/ "$lower/" 2>/tmp/copy-errors ||
+        stop "Copy incomplete. Original Mint retained."
+    /bin/sync -f "$lower"
+    detach
+    /bin/sync -f "$pool"
+    step "Verifying the copy against the offline original"
+    attach_ro
+    /bin/rsync -aHAXxnc --modify-window=-1 --numeric-ids --delete --itemize-changes /src/ "$lower/" >/tmp/changes 2>/tmp/verify-errors ||
+        stop "Checksum comparison failed."
+    [ ! -s /tmp/changes ] || stop "Tree differences found. Refusing boot."
+    step "Checking root contents, metadata and link topology"
+    verify offline "$lower" \
+        "$(field "$mint" UUID)" "$(field "$loop" UUID)" /tmp/evidence.json ||
+        stop "Offline equivalence check failed. No completion marker."
+    detach
+    /bin/umount -n /src
+    (set -C; cat /tmp/evidence.json >"$dest/evidence.json")
+    /bin/sync -f "$pool"
+    /bin/cmp -s /tmp/evidence.json "$dest/evidence.json" || stop "Evidence readback failed."
+    [ "$(/bin/df -B1 --output=avail "$pool" | tail -1)" -ge "$reserve" ] || stop "Host reserve lost."
+    (set -C; cat /tmp/complete >"$dest/complete")
+    /bin/sync -f "$pool"
+    /bin/umount -n "$pool"
+    step "Copy verified and Windows unmounted. Reopening read-only."
+    windows_ro
+fi
+protect "$disk"
+/bin/cmp -s /tmp/complete "$dest/complete"
+attach_ro
+step "Starting copied Mint. Desktop changes stay in RAM. Reboot without USB to return."
+# OverlayFS exposes the upper directory's permissions at /. Keep the backing
+# mounts private under /run/unsplit, but let normal users traverse the new root.
+check_root() {
+    [ "$(stat -c '%a:%u:%g' "$1")" = 755:0:0 ] || stop "Unexpected Mint root permissions."
+}
+check_root "$lower"
+chmod 0755 /run/unsplit/upper
+/bin/mount -n -t overlay overlay -o "lowerdir=$lower,upperdir=/run/unsplit/upper,workdir=/run/unsplit/work" /newroot
+check_root /newroot
+# Replace fstab only in the disposable upper layer. Never edit the on-disk copy.
+[ -d /newroot/etc ] && [ ! -L /newroot/etc ] && [ -f /newroot/etc/fstab ] && [ ! -L /newroot/etc/fstab ]
+rm /newroot/etc/fstab
+echo "# Unsplit 08 - temporary RAM overlay" >/newroot/etc/fstab
+chmod 644 /newroot/etc/fstab
+umask 022
+mkdir -p /newroot/run /newroot/dev /newroot/proc /newroot/sys
+echo "Unsplit 08 - Mint image on NTFS, temporary RAM writes" >/run/unsplit-trial
+chmod 644 /run/unsplit-trial
+for d in run sys dev proc; do /bin/mount -n --move "/$d" "/newroot/$d"; done
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/
+unset LC_ALL
+exec /bin/busybox switch_root /newroot /sbin/init

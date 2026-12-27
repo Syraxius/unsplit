@@ -1,0 +1,87 @@
+# Sourced by the paired and general native initramfs. There is one writer, the NTFS
+# mount stays private and the loop root has not been handed to userspace.
+capacity_check() {
+    quantum=1073741824
+    floor=1073741824
+    if [ "$lab" = 1 ]; then quantum=1048576; floor=16777216; fi
+    ceiling=$(( ($(/bin/blockdev --getsize64 "$win") - reserve) / quantum * quantum ))
+    # The general installer bounds each root even on larger Windows volumes.
+    if [ -n "${max_ceiling:-}" ] && [ "$ceiling" -gt "$max_ceiling" ]; then ceiling=$max_ceiling; fi
+    current=$(stat -c %s "$img")
+    [ "$current" -ge "$cap" ] && [ "$current" -le "$ceiling" ] &&
+        [ $((current % quantum)) = 0 ] && [ "$ceiling" -le 1099511627776 ] ||
+        stop "Invalid shared image length."
+    # Allow for extension metadata. Refuse a tight volume before writing.
+    minimum=$((reserve+floor+(ceiling-current)/32))
+    [ "$free" -ge "$minimum" ] || stop "Not enough Windows space for the safety margin."
+}
+capacity_extend() {
+    if [ "$ceiling" -gt "$current" ]; then
+        step "Extending sparse Linux storage. Keep AC connected."
+        /bin/truncate --no-create --size="$ceiling" "$img"
+        /bin/sync -f "$host"
+        /bin/losetup -c "$loop"
+        [ "$(/bin/blockdev --getsize64 "$loop")" = "$ceiling" ] || stop "Loop capacity mismatch."
+    fi
+}
+capacity_guard() {
+    step "Checking shared storage"
+    if [ "$ceiling" -gt "$current" ]; then
+        # Use ext4's mounted growth path, never shrink or rewrite partition geometry.
+        /bin/resize2fs "$loop" >/tmp/resize.log 2>&1 || {
+            cat /tmp/resize.log
+            stop "Linux expansion failed. Inspect offline."
+        }
+        /bin/sync
+    fi
+    /bin/dumpe2fs -h "$loop" >/tmp/grown 2>/dev/null
+    blocks=$(awk '/^Block count:/ {print $3}' /tmp/grown)
+    size=$(awk '/^Block size:/ {print $3}' /tmp/grown)
+    [ "$size" = 4096 ] && [ "$((blocks*size))" = "$ceiling" ] || stop "Unexpected ext4 capacity."
+    # Unwritten extents consume guest blocks without writing their contents
+    # into NTFS. Reconcile the existing file instead of freeing it first.
+    guard=/newroot/.unsplit-reserve-$token
+    [ ! -L "$guard" ] || stop "Unexpected reserve link."
+    if [ ! -e "$guard" ]; then
+        (umask 777; set -C; : >"$guard")
+    fi
+    [ -f "$guard" ] && [ "$(stat -c '%a:%u:%g:%h' "$guard")" = "0:0:0:1" ] ||
+        stop "Unexpected reserve file."
+    old=$(stat -c %s "$guard")
+    [ "$((old%4096))" = 0 ] && [ "$old" -le "$ceiling" ] &&
+        [ "$(( $(stat -c %b "$guard") * 512 ))" -ge "$old" ] || stop "Invalid reserve extent."
+    /bin/sync
+    # Return large unused ranges to NTFS. Smaller holes still count against
+    # the Windows budget until reclaimed, which is conservative.
+    /bin/busybox fstrim -m 1048576 /newroot || stop "Cannot return unused space to Windows."
+    /bin/sync
+    host_free() { /bin/df -B1 --output=avail "$host" | tail -1; }
+    root_free() { echo "$(( $(stat -f -c %f /newroot) * 4096 ))"; }
+    [ "$(stat -f -c %S /newroot)" = 4096 ] || stop "Unexpected root block size."
+    # Count all ext4 free blocks, including those available only to root.
+    # Leave slack for metadata needed to allocate the reserve itself.
+    slack=67108864
+    if [ "$lab" = 1 ]; then slack=1048576; fi
+    target=$((old+$(root_free)+reserve+slack-$(host_free)))
+    if [ "$target" -lt 0 ]; then target=0; fi
+    target=$(((target+4095)/4096*4096))
+    [ "$target" -le "$ceiling" ] || stop "Insufficient shared space."
+    if [ "$target" -gt "$old" ]; then
+        /bin/busybox fallocate -l "$target" "$guard" || stop "Cannot reserve Windows space."
+    elif [ "$target" -lt "$old" ]; then
+        /bin/truncate --no-create -s "$target" "$guard"
+    fi
+    /bin/sync
+    [ "$(stat -c %s "$guard")" = "$target" ] && [ "$(( $(stat -c %b "$guard") * 512 ))" -ge "$target" ] ||
+        stop "Incomplete reserve."
+    ntfs_free_bytes=$(host_free)
+    ext4_free_bytes=$(root_free)
+    available=$(/bin/df -B1 --output=avail /newroot | tail -1)
+    [ "$available" -ge "$floor" ] && [ "$((ntfs_free_bytes-ext4_free_bytes))" -ge "$reserve" ] ||
+        stop "Shared capacity check failed."
+    /bin/mount -n --bind "$guard" "$guard"
+    /bin/mount -n -o remount,bind,ro "$guard"
+    grep -q " $guard .* ro," /proc/mounts || stop "Unprotected reserve."
+    echo "CAPACITY bytes: limit=$ceiling ntfs=$ntfs_free_bytes ext4=$ext4_free_bytes available=$available margin=$reserve held=$target" > /run/unsplit-capacity
+    if [ "$lab" = 1 ]; then cat /run/unsplit-capacity; fi
+}

@@ -1,0 +1,24 @@
+QEMU/KVM, Linux NTFS3 only. No Windows, encryption, hardware or power interruption. ./run.sh --pressure
+6.8.0-31-generic
+e2fsck 1.47.0 (5-Feb-2023)
+BUDGET ntfs=779216 ext4=517132 margin=262144
+/host/sentinel: OK
+/linux/sentinel: OK
+e2fsck 1.47.0 (5-Feb-2023)
+e2fsck 1.47.0 (5-Feb-2023)
+BUDGET ntfs=646976 ext4=384888 margin=262144
+dd: error writing '/linux/fill': No space left on device
+PASS exhaustion ntfs=261752 ext4=0 KiB
+/host/sentinel: OK
+/linux/sentinel: OK
+/host/sentinel: OK
+/linux/sentinel: OK
+e2fsck 1.47.0 (5-Feb-2023)
+e2fsck 1.47.0 (5-Feb-2023)
+BUDGET ntfs=777492 ext4=515396 margin=262144
+PASS handoff initial=516108 limited=384888 recovered=515396 KiB
+/host/sentinel: OK
+/linux/sentinel: OK
+e2fsck 1.47.0 (5-Feb-2023)
+Lab passed
+[    1.573431] reboot: Power down

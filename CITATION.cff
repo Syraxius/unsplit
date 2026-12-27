@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "Please credit syraxius and include the tested version when citing Unsplit."
+title: "Unsplit"
+type: software
+authors:
+  - name: syraxius
+    website: "https://github.com/syraxius"
+license: MIT
+version: "0.1.0-alpha.32"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Unsplit migration evidence against this Mint boot
+After=systemd-journald.service
+ConditionPathExists=/run/unsplit-trial
+
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=90
+ExecStart=/usr/bin/python3 -ISB /run/unsplit-check/check.pyz observe

@@ -1,0 +1,39 @@
+#!/bin/busybox sh
+set -eu
+export PATH=/bin
+[ "$$" = 1 ] && [ -d /oldroot ] || exit 1
+phase=mounts
+trap 'echo "FAIL closing guest $phase"; sync; poweroff -f' EXIT
+test -e /dev/console || mount -t devtmpfs devtmpfs /dev
+test -r /proc/mounts || mount -t proc proc /proc
+test -d /sys/block || mount -t sysfs sysfs /sys
+[ "$(cat /sys/class/dmi/id/product_name)" = UnsplitFixture ]
+exec >/dev/ttyS0 2>&1
+cd /
+mount --make-rprivate /
+awk '$2 ~ /^\/oldroot\// {print length($2), $2}' /proc/mounts | sort -rn >/tmp/children
+while read -r length child; do
+    case "$child" in *\\*) exit 1 ;; /oldroot/*) umount "$child" ;; *) exit 1 ;; esac
+done </tmp/children
+if grep -q ' /oldroot ' /proc/mounts; then umount /oldroot; fi
+/bin/e2fsck -fn /dev/loop0
+phase=detach
+/bin/losetup -d /dev/loop0
+test ! -e /sys/block/loop0/loop/backing_file
+phase=receipt
+grep -q '^/dev/dm-0 /outer ntfs3 rw,' /proc/mounts
+cmp -s /outer/active /bound-root
+cmp -s /outer/desktop-ok /bound-root
+rm /outer/active
+sync
+phase=outer
+umount /outer
+/bin/ntfs-3g.probe --readwrite /dev/dm-0
+mkdir -p /dev/mapper /run/cryptsetup
+phase=close
+test "$(cat /sys/block/dm-0/dm/name)" = unsplit-host
+DM_DISABLE_UDEV=1 /bin/cryptsetup close unsplit-host
+test ! -e /sys/block/dm-0
+echo 'PASS checked Mint shutdown'
+trap - EXIT
+poweroff -f

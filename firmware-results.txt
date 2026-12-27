@@ -1,0 +1,48 @@
+mkfs.fat 4.2 (2021-01-31)
+=== UEFI setup | ext4 in ntfs
+BdsDxe: loading Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+BdsDxe: starting Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+Linux 6.8.0-31-generic firmware=UEFI serial=lab-provision
+Logical bytes 335544320, allocated bytes before/write/reclaim 2453504 10870784 2514944
+PASS UEFI setup ext4 in ntfs
+[    2.122815] reboot: Power down
+=== UEFI root | ext4 in ntfs
+BdsDxe: loading Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+BdsDxe: starting Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+Linux 6.8.0-31-generic firmware=UEFI serial=lab-readonly
+/dev/loop0 / ext4 ro,relatime 0 0
+/dev/vda2 /outer ntfs3 ro,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+PASS UEFI root ext4 in ntfs
+[    1.692876] reboot: Power down
+=== BIOS root | ext4 in ntfs
+
+SYSLINUX 6.04 20240408 Copyright (C) 1994-2015 H. Peter Anvin et al
+Linux 6.8.0-31-generic firmware=BIOS serial=lab-readonly
+/dev/loop0 / ext4 ro,relatime 0 0
+/dev/vda2 /outer ntfs3 ro,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+PASS BIOS root ext4 in ntfs
+[    1.623111] reboot: Power down
+=== UEFI setup | ntfs in ext4
+BdsDxe: loading Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+BdsDxe: starting Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+Linux 6.8.0-31-generic firmware=UEFI serial=lab-provision
+Logical bytes 335544320, allocated bytes before/write/reclaim 5439488 13828096 5439488
+PASS UEFI setup ntfs in ext4
+[    2.109690] reboot: Power down
+=== UEFI root | ntfs in ext4
+BdsDxe: loading Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+BdsDxe: starting Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+Linux 6.8.0-31-generic firmware=UEFI serial=lab-readonly
+/dev/loop0 / ntfs3 ro,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+/dev/vda2 /outer ext4 ro,relatime 0 0
+PASS UEFI root ntfs in ext4
+[    1.745262] reboot: Power down
+=== BIOS root | ntfs in ext4
+
+SYSLINUX 6.04 20240408 Copyright (C) 1994-2015 H. Peter Anvin et al
+Linux 6.8.0-31-generic firmware=BIOS serial=lab-readonly
+/dev/loop0 / ntfs3 ro,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+/dev/vda2 /outer ext4 ro,relatime 0 0
+PASS BIOS root ntfs in ext4
+[    1.660084] reboot: Power down
+Firmware lab passed

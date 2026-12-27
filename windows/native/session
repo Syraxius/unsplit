@@ -1,0 +1,101 @@
+#!/bin/sh
+# This file runs from the installed Alpine root, with Alpine's shell as PID 1.
+[ "$$" = 1 ] && [ -e /shutdown/phase ] || exit 1
+set -eu
+trap 'echo "FAIL Alpine session"; poweroff -f' EXIT
+n=$(cat /shutdown/phase)
+dir=/host/Unsplit
+uname -r
+cat /etc/alpine-release
+apk --version
+readlink /proc/1/exe
+grep '^/dev/loop0 / ext4 ' /proc/mounts
+grep '^/dev/dm-1 /host ntfs3 ' /proc/mounts
+free_kib() { df -Pk "$1" | tail -1 | awk '{print $4}'; }
+sample() {
+    sync
+    # The loop device may still be completing discard after the file vanishes.
+    if test "$1" = recovered || test "$1" = reclaimed; then
+        for i in $(seq 10); do
+            test "$(free_kib /host)" -lt "$target" || break
+            sleep 1
+            sync
+        done
+    fi
+    outer=$(free_kib /host)
+    inner=$(free_kib /)
+    echo "L$n $1 ntfs_KiB=$outer ext4_KiB=$inner image_sectors=$(stat -c %b "$dir/linux.img")"
+}
+sample start
+before=$outer
+case "$n" in
+    install|check|shell|cut-write|cut-trim)
+        if test "$n" = install; then
+            dd if=/dev/urandom of=/keep bs=1M count=1 conv=fsync
+            sha256sum /keep >/keep.sha
+        fi
+        sha256sum -c /keep.sha
+        echo "SENTINEL $(sha256sum /keep | cut -d ' ' -f1)"
+        case "$n" in
+            shell)
+                echo 'Unsplit Alpine lab. Type exit for checked shutdown.' >/dev/tty1
+                setsid -c /bin/sh -i </dev/tty1 >/dev/tty1 2>&1 || :
+                ;;
+            cut-write|cut-trim)
+                dd if=/dev/urandom of=/pending bs=1M count=32 conv=fsync
+                if test "$n" = cut-write; then
+                    echo "CUT write"
+                    dd if=/dev/urandom of=/pending bs=1M count=512
+                else
+                    rm /pending
+                    /shutdown/bin/busybox fstrim -v /
+                    echo "CUT trim"
+                fi
+                sleep 60
+                exit 1
+                ;;
+        esac
+        ;;
+    2)
+        dd if=/dev/urandom of=/keep bs=1M count=1
+        dd if=/dev/urandom of=/payload bs=1M count=128 conv=fsync
+        sha256sum /keep >/keep.sha
+        sha256sum /payload >/payload.sha
+        sample written
+        test $((before - outer)) -ge 131072
+        ;;
+    3)
+        sha256sum -c /keep.sha
+        sha256sum -c /payload.sha
+        rm /payload
+        sync
+        /shutdown/bin/busybox fstrim -v /
+        target=$((before + 130048))
+        sample reclaimed
+        test "$outer" -ge "$target"
+        ;;
+    4)
+        test "$inner" -gt 65536
+        test "$inner" -lt 262144
+        if dd if=/dev/urandom of=/fill bs=1M count=320 conv=fsync 2>/shutdown/dd.log; then
+            echo "Unexpected write beyond budget"
+            exit 1
+        fi
+        grep 'No space left on device' /shutdown/dd.log
+        sample full
+        test "$inner" -lt 1024
+        test "$outer" -ge 16384
+        sha256sum -c /keep.sha
+        rm /fill
+        sync
+        /shutdown/bin/busybox fstrim -v /
+        target=$((before - 8192))
+        sample recovered
+        test "$outer" -ge "$target"
+        ;;
+    *) exit 1 ;;
+esac
+sha256sum -c /keep.sha
+cd /shutdown
+/bin/busybox pivot_root . old
+exec /bin/busybox sh /finish

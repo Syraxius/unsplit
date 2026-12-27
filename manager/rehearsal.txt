@@ -1,0 +1,17 @@
+{
+  "extended_mib": 96,
+  "fixture": "regular files",
+  "full_restore": "passed",
+  "gpt": "verified",
+  "hardware": "untested",
+  "mint_file": "passed",
+  "ntfs_sentinel": "passed",
+  "preserved": [
+    1,
+    2,
+    6,
+    7
+  ],
+  "recovery_sentinel": "passed",
+  "winre": "untested"
+}

@@ -1,0 +1,28 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ -d /oldroot ] || exit 1
+export PATH=/bin
+set -eu
+trap 'echo "FAIL desktop shutdown line=$LINENO"; poweroff -f' EXIT
+test -e /dev/console || mount -t devtmpfs devtmpfs /dev
+test -r /proc/mounts || mount -t proc proc /proc
+test -d /sys/block || mount -t sysfs sysfs /sys
+grep -q '^UNSPLIT-DESK-LAB *$' /sys/block/sda/device/model
+exec >/dev/ttyS0 2>&1
+echo "Shutdown checking root"
+cd /
+mount --make-rprivate /
+# Unmount remaining desktop submounts beneath the old root from leaves up.
+# Refuse escaped paths and leave the root mounted if any child cannot detach.
+awk '$2 ~ /^\/oldroot\// {print length($2), $2}' /proc/mounts | sort -rn >/tmp/children
+while read -r length dir; do
+    case "$dir" in *\\*) exit 1 ;; /oldroot/*) umount "$dir" ;; *) exit 1 ;; esac
+done </tmp/children
+if grep -q " /oldroot " /proc/mounts; then umount /oldroot; fi
+/bin/e2fsck -fn /dev/loop0
+losetup -d /dev/loop0
+if grep -q " /outer " /proc/mounts; then umount /outer; fi
+sync
+ntfs-3g.probe --readwrite /dev/sda
+echo 'PASS desktop checked shutdown'
+trap - EXIT
+poweroff -f

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="345" viewBox="0 0 1000 345" role="img" aria-labelledby="title desc">
+  <title id="title">How Unsplit uses one drive</title>
+  <desc id="desc">The boot menu launches Windows Boot Manager or Mint. Windows uses NTFS directly. Mint uses a sparse ext4 image on the same NTFS volume. The two systems run one at a time.</desc>
+  <rect width="1000" height="345" rx="16" fill="#132841"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="white">
+    <text x="38" y="47" font-size="26" font-weight="bold" fill="#54ebca">Unsplit</text>
+    <text x="962" y="45" font-size="17" text-anchor="end" fill="#c4d5e6">Shared storage layout  /  One OS at a time</text>
+    <rect x="38" y="73" width="924" height="60" rx="8" fill="#263e57"/>
+    <g font-size="20" text-anchor="middle" font-weight="bold">
+      <text x="500" y="111">UEFI boot menu</text>
+      <text x="256" y="183">Windows Boot Manager</text>
+      <text x="744" y="183">Linux Mint kernel</text>
+    </g>
+    <g stroke="#54ebca" stroke-width="3" fill="none">
+      <path d="M256 133v24m488-24v24M256 195v45m-7-7 7 7 7-7 M744 195v45m-7-7 7 7 7-7"/>
+    </g>
+    <rect x="38" y="250" width="924" height="72" rx="8" fill="#54ebca"/>
+    <text x="63" y="282" font-size="20" fill="#132841" font-weight="bold">Windows volume  /  NTFS</text>
+    <text x="63" y="305" font-size="16" fill="#132841">Windows files and remaining space</text>
+    <rect x="541" y="259" width="412" height="54" rx="7" fill="#132841"/>
+    <text x="747" y="293" font-size="19" text-anchor="middle" font-weight="bold">Sparse file  /  Linux ext4 root</text>
+  </g>
+</svg>

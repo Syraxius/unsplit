@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.ProductId)" UpgradeCode="DB4BB0DA-DFC0-46EB-80EF-7A6BFF28B475"
+           Name="Unsplit (Windows Preview)" Language="1033" Codepage="1252"
+           Version="$(var.MsiVersion)" Manufacturer="syraxius">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="Linux Mint media and disk planning on Windows"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Unsplit is installed."/>
+    <Icon Id="Unsplit.ico" SourceFile="unsplit.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="Unsplit.ico"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <!-- Setup provides the source files for repair. Windows caches only the MSI metadata. -->
+    <Property Id="ARPNOREPAIR" Value="1"/>
+    <Property Id="ARPCOMMENTS" Value="Manage Linux installations and native startup alongside Windows. Removing the app keeps Linux and the boot menu."/>
+    <Media Id="1" Cabinet="planner.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="APP" Name="Unsplit Planner">
+          <Component Id="Application" Guid="41F67129-B84D-4BF4-9AE5-C51711EA14F4" Win64="yes">
+            <File Id="Planner" KeyPath="yes" Source="Unsplit.exe"/>
+          </Component>
+          <Component Id="License" Guid="EDCF4618-7B1C-4A4D-8682-218057DDBA32" Win64="yes">
+            <File Id="LicenseText" KeyPath="yes" Source="LICENSE.txt"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="Launch" Guid="276EF26E-6F5A-4E26-B608-644CD5617CC4" Win64="yes">
+          <Shortcut Id="Shortcut" Name="Unsplit Preview" Target="[#Planner]" WorkingDirectory="APP" Description="Manage Linux alongside Windows"/>
+          <RegistryValue Root="HKLM" Key="Software\Unsplit\Planner" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
+          <!-- Some app lists read the uninstall key directly instead of the MSI ProductIcon. -->
+          <RegistryValue Id="AppsIcon" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]" Name="DisplayIcon" Type="string" Value="[#Planner],0"/>
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Unsplit Planner" Level="1">
+      <ComponentRef Id="Application"/>
+      <ComponentRef Id="License"/><ComponentRef Id="Launch"/>
+    </Feature>
+  </Product>
+</Wix>

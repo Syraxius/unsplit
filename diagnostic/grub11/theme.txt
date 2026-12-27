@@ -1,0 +1,55 @@
+title-text: ""
+desktop-image: "back.png"
+desktop-color: "#101b2a"
+terminal-font: "Unifont Regular 16"
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
++ label {
+    left = 12%
+    top = 7%
+    text = "Unsplit"
+    font = "DejaVu Sans Bold 32"
+    color = "#64dfc9"
+}
++ label {
+    left = 12%
+    top = 16%
+    text = "Boot Manager"
+    font = "DejaVu Sans Regular 17"
+    color = "#a6bbcf"
+}
++ boot_menu {
+    left = 12%
+    top = 24%
+    width = 76%
+    height = 57%
+    item_font = "DejaVu Sans Regular 20"
+    item_color = "#e6eef7"
+    selected_item_color = "#101b2a"
+    selected_item_pixmap_style = "focus_*.png"
+    item_height = 36
+    item_spacing = 5
+    item_padding = 0
+    item_icon_space = 16
+    icon_width = 0
+    icon_height = 0
+    scrollbar = false
+}
++ label {
+    id = "__timeout__"
+    left = 12%
+    top = 82%
+    text = "Starting in %d seconds"
+    font = "DejaVu Sans Regular 17"
+    color = "#64dfc9"
+}
++ label {
+    left = 12%
+    top = 89%
+    text = "Up / Down    Move         Enter    Select         Esc    Back"
+    font = "DejaVu Sans Regular 17"
+    color = "#a6bbcf"
+}

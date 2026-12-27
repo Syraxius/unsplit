@@ -1,0 +1,119 @@
+# Native conversion modifies only the newly formatted copy. Retain accounts,
+# host identity, machine ID, login policy and network configuration.
+[ "$$" = 1 ] && [ "$source" = vdb ] && [ "$PWD" = /target ] || exit 1
+phase=installed-system
+[ -d etc ] && [ ! -L etc ] && [ ! -L boot ] && [ ! -L usr ] || exit 1
+[ -x usr/lib/systemd/systemd ] && [ -e sbin/init -o -L sbin/init ] || exit 1
+[ -f etc/fstab ] && [ ! -L etc/fstab ] || exit 1
+[ ! -e etc/fstab.unsplit-original ] && [ ! -L etc/fstab.unsplit-original ] || exit 1
+mv etc/fstab etc/fstab.unsplit-original
+uuid=$(/bin/blkid -p -s UUID -o value /dev/vda)
+printf 'UUID=%s / ext4 defaults,nodiscard,errors=remount-ro 0 0\n' "$uuid" >etc/fstab
+# A commented crypttab must not trigger the early-boot encrypted-root guard.
+if [ -s etc/crypttab ]; then
+    [ ! -L etc/crypttab ] && [ ! -e etc/crypttab.unsplit-original ] || exit 1
+    mv etc/crypttab etc/crypttab.unsplit-original
+fi
+mkdir -p run sys proc dev
+mkdir boot/unsplit
+phase=kernel-discovery
+release=
+for candidate in $(ls -1 usr/lib/modules | /bin/sort -Vr); do
+    echo "$candidate" | grep -Eq '^[0-9][A-Za-z0-9._+-]{2,95}$' || continue
+    mods=usr/lib/modules/$candidate
+    [ -f "$mods/modules.dep" ] || continue
+    pkg=
+    if [ -f "$mods/pkgbase" ]; then
+        pkg=$(cat "$mods/pkgbase")
+        echo "$pkg" | grep -Eq '^[A-Za-z0-9._+-]+$' || continue
+    fi
+    for file in "boot/vmlinuz-$candidate" "$mods/vmlinuz" "boot/vmlinuz-$pkg"; do
+        if [ -s "$file" ] && [ -f "$file" ] && [ ! -L "$file" ]; then
+            cp "$file" boot/unsplit/kernel
+            release=$candidate
+            break 2
+        fi
+    done
+done
+[ -n "$release" ]
+label=$(sed -n 's/^PRETTY_NAME=//p' usr/lib/os-release | head -1 | tr '/' ' ' | tr -cd 'A-Za-z0-9 ._()+-' | cut -c1-56)
+case "$label" in [A-Za-z0-9]*) ;; *) label=Linux ;; esac
+echo "UNSPLIT-KERNEL $release"
+phase=early-drivers
+: >/tmp/deps
+for mod in vmd nvme ahci sd_mod mmc_block sdhci_pci ntfs3 loop ext4 nls_utf8 nls_iso8859-1 ac battery hid_generic usbhid xhci_pci; do
+    if ! /bin/modprobe --show-depends -d /target -S "$release" "$mod" >/tmp/list 2>/dev/null; then
+        case "$mod" in ntfs3|loop|ext4|nvme) echo "Missing $mod"; exit 1 ;; esac
+        continue
+    fi
+    cat /tmp/list >>/tmp/deps
+done
+# Only the protected converter needs these drivers. Keep them out of the
+# default load list. The signed startup image loads them on encrypted hosts.
+if [ -f /protected-drivers ]; then
+    # The signed app profile keeps EFI runtime for distribution driver MOKs.
+    # Include modular efivarfs in the early set, before any TPM operation.
+    if /bin/modprobe --show-depends -d /target -S "$release" efivarfs >/tmp/list 2>/dev/null; then
+        cat /tmp/list >>/tmp/deps
+    fi
+    for mod in dm_crypt dm_zero xts aesni_intel aes_generic gf128mul cbc sha256_generic vfat nls_cp437 usb_storage uas; do
+        if /bin/modprobe --show-depends -d /target -S "$release" "$mod" >/tmp/list 2>/dev/null; then
+            cat /tmp/list >>/tmp/extra
+        else
+            case "$mod" in dm_crypt|dm_zero|vfat|usb_storage) echo "Missing $mod"; exit 1 ;; esac
+        fi
+    done
+    awk '$1=="insmod" && !seen[$2]++ && FILENAME=="/tmp/extra" {print $2}' /tmp/deps /tmp/extra >/tmp/crypto
+    cat /tmp/extra >>/tmp/deps
+    : >/native/load-crypto
+fi
+awk '$1=="insmod" && !seen[$2]++ {print $2}' /tmp/deps >/tmp/modules
+: >/native/load
+while read -r file; do
+    name=${file##*/}
+    name=${name%%.ko*}.ko
+    echo "$name" | grep -Eq '^[a-zA-Z0-9_-]+\.ko$'
+    dest=/native/modules/$name
+    case "$file" in
+        *.ko.xz) /bin/xz -dc "$file" >"$dest" ;;
+        *.ko.zst) zstd -qdc "$file" >"$dest" ;;
+        *.ko.gz) gzip -dc "$file" >"$dest" ;;
+        *.ko) cp "$file" "$dest" ;;
+        *) exit 1 ;;
+    esac
+    if [ -f /tmp/crypto ] && grep -Fxq "$file" /tmp/crypto; then
+        echo "/modules/$name" >>/native/load-crypto
+    else
+        echo "/modules/$name" >>/native/load
+    fi
+done </tmp/modules
+phase=initramfs
+token=$(echo "$uuid" | tr -d '-')
+kernel_hash=$(sha256sum boot/unsplit/kernel | cut -d' ' -f1)
+image_uuid_hash=$(echo "$uuid" | sha256sum | cut -d' ' -f1)
+cat >/native/profile <<EOF
+release=$release
+new_uuid=$uuid
+image_uuid_hash=$image_uuid_hash
+kernel_hash=$kernel_hash
+token=$token
+cap=$capacity
+reserve=45097156608
+lab=0
+EOF
+if [ -f etc/selinux/targeted/contexts/files/file_contexts ]; then
+    [ -f /security/label-checker ] || exit 1
+    cp -a /security/. /native/
+    # Relabel only files changed on the copy, in the guest's own namespace.
+    chroot /target /usr/sbin/setfiles -F /etc/selinux/targeted/contexts/files/file_contexts /etc/fstab /boot/unsplit
+fi
+(cd /native && find . -print0 | /bin/cpio --quiet --null --owner=0:0 -o -H newc | /bin/gzip -1 >/tmp/initrd)
+phase=boot-export
+k=$(stat -c %s boot/unsplit/kernel)
+r=$(stat -c %s /tmp/initrd)
+[ "$k" -lt 66060288 ] && [ "$r" -lt 134217728 ] || exit 1
+start=$((capacity/1048576))
+printf 'UNSPLIT1 %s %s %s %s %s\n' "$k" "$r" "$uuid" "$release" "$label" | dd of=/dev/vda bs=1048576 seek="$start" conv=notrunc
+dd if=boot/unsplit/kernel of=/dev/vda bs=1048576 seek=$((start+1)) conv=notrunc
+dd if=/tmp/initrd of=/dev/vda bs=1048576 seek=$((start+64)) conv=notrunc
+echo "UNSPLIT-NATIVE-EXPORT $uuid $release"

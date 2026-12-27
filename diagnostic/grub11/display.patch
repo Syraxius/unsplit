@@ -1,0 +1,150 @@
+--- a/grub-core/normal/menu.c
++++ b/grub-core/normal/menu.c
+@@ -397,7 +397,7 @@
+   viewers = NULL;
+ }
+ 
+-static void
++static int
+ menu_init (int entry, grub_menu_t menu, int nested)
+ {
+   struct grub_term_output *term;
+@@ -448,6 +448,7 @@
+     grub_print_error ();
+     grub_errno = GRUB_ERR_NONE;
+   }
++  return gfxmenu;
+ }
+ 
+ static void
+@@ -578,6 +579,8 @@
+ {
+   grub_uint64_t saved_time;
+   int default_entry, current_entry;
++  grub_uint64_t repaint_until, next_repaint;
++  int repaint;
+   int timeout;
+   enum timeout_style timeout_style;
+ 
+@@ -688,7 +691,12 @@
+   current_entry = default_entry;
+ 
+  refresh:
+-  menu_init (current_entry, menu, nested);
++  repaint = menu_init (current_entry, menu, nested);
++  if (nested || !grub_env_get ("us_repaint"))
++    repaint = 0;
++  next_repaint = grub_get_time_ms ();
++  repaint_until = next_repaint + 2500;
++  next_repaint += 2;
+ 
+   /* Initialize the time.  */
+   saved_time = grub_get_time_ms ();
+@@ -725,6 +733,18 @@
+ 
+       c = grub_getkey_noblock ();
+ 
++      /* Repaint the visible selection after late firmware graphics.
++         Do not synthesize input, change the timeout or block the menu. */
++      if (repaint && c == GRUB_TERM_NO_KEY
++          && grub_get_time_ms () >= next_repaint)
++        {
++          menu_set_chosen_entry (current_entry);
++          next_repaint = grub_get_time_ms ();
++          next_repaint += next_repaint + 1200 < repaint_until ? 2 : 8;
++          if (next_repaint > repaint_until)
++            repaint = 0;
++        }
++
+       /* Negative values are returned on error. */
+       if ((c != GRUB_TERM_NO_KEY) && (c > 0))
+ 	{
+--- a/grub-core/gfxmenu/view.c
++++ b/grub-core/gfxmenu/view.c
+@@ -25,6 +25,7 @@
+ #include <grub/dl.h>
+ #include <grub/normal.h>
+ #include <grub/video.h>
++#include <grub/env.h>
+ #include <grub/gfxterm.h>
+ #include <grub/bitmap.h>
+ #include <grub/bitmap_scale.h>
+@@ -406,6 +407,16 @@
+ {
+   grub_gfxmenu_view_t view = data;
+ 
++  /* On EFI GOP, swap_buffers blits the existing shadow surface.  For
++     an unchanged selection no widget has to be laid out a second time.  */
++  if (!view->nested && view->selected == entry
++      && grub_env_get ("us_repaint")
++      && grub_video_get_driver_id () == GRUB_VIDEO_DRIVER_EFI_GOP)
++    {
++      grub_video_swap_buffers ();
++      return;
++    }
++
+   view->selected = entry;
+   grub_gfxmenu_redraw_menu (view);
+ }
+--- a/grub-core/term/gfxterm.c
++++ b/grub-core/term/gfxterm.c
+@@ -343,6 +343,17 @@
+   if (err)
+     return err;
+ 
++  /* Expose the mode actually selected by the video driver. No firmware
++     variables are written. Only publish dimensions on explicit request. */
++  if (grub_env_get ("us_measure"))
++    {
++      char dimension[16];
++      grub_snprintf (dimension, sizeof (dimension), "%u", mode_info.width);
++      grub_env_set ("us_width", dimension);
++      grub_snprintf (dimension, sizeof (dimension), "%u", mode_info.height);
++      grub_env_set ("us_height", dimension);
++    }
++
+   grub_video_set_active_render_target (GRUB_VIDEO_RENDER_TARGET_DISPLAY);
+ 
+   double_redraw = mode_info.mode_type & GRUB_VIDEO_MODE_TYPE_DOUBLE_BUFFERED
+--- a/grub-core/video/efi_gop.c
++++ b/grub-core/video/efi_gop.c
+@@ -29,6 +29,7 @@
+ #include <grub/efi/efi.h>
+ #include <grub/efi/edid.h>
+ #include <grub/efi/graphics_output.h>
++#include "settle.h"
+ 
+ GRUB_MOD_LICENSE ("GPLv3+");
+ 
+@@ -454,6 +455,9 @@
+       return grub_error (GRUB_ERR_UNKNOWN_DEVICE, "no matching mode found");
+     }
+ 
++  if (best_mode == gop->mode->mode && gop->mode->info)
++    us_observe (gop);
++
+   if (best_mode != gop->mode->mode)
+     {
+       if (!restore_needed)
+--- a/grub-core/gfxmenu/theme_loader.c
++++ b/grub-core/gfxmenu/theme_loader.c
+@@ -23,6 +23,7 @@
+ #include <grub/mm.h>
+ #include <grub/err.h>
+ #include <grub/dl.h>
++#include <grub/env.h>
+ #include <grub/video.h>
+ #include <grub/gui_string_util.h>
+ #include <grub/bitmap.h>
+@@ -227,7 +228,10 @@
+                            value);
+     }
+   else if (! grub_strcmp ("desktop-color", name))
+-     grub_video_parse_color (value, &view->desktop_color);
++    {
++      const char *splash = grub_env_get ("us_splash_bg");
++      grub_video_parse_color (splash ? splash : value, &view->desktop_color);
++    }
+   else if (! grub_strcmp ("terminal-box", name))
+     {
+         grub_err_t err;

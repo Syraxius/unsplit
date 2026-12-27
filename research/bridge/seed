@@ -1,0 +1,40 @@
+# Only the new, blank, 24 GiB virtio source disk made by runner.py.
+test "$$" = 1 && test "$slot" = xa && test -z "$token"
+test "$(cat /sys/block/vda/size)" = 50331648
+test "$(cat /sys/block/vda/serial)" = BRIDGE0
+test "$(cat /sys/block/vdb/ro)" = 1
+test "$(cat /sys/block/vdc/ro)" = 1
+test ! -e /dev/vda1
+test "$(head -c 1048576 /dev/vda | sha256sum)" = "$(head -c 1048576 /dev/zero | sha256sum)"
+mount -t squashfs -o ro /dev/vdb /base
+grep -qx 'RELEASE=22.3' /base/etc/linuxmint/info
+grep -qx 'EDITION="Cinnamon"' /base/etc/linuxmint/info
+/bin/mke2fs -q -F -t ext4 -L MINTSOURCE -m 0 -i 32768 -b 4096 -E nodiscard /dev/vda
+mount -t ext4 /dev/vda /source
+echo 'Preparing Mint 22.3 Cinnamon migration source'
+/bin/cp -a /base/. /source/
+tar -xf /dev/vdc -C /source
+for d in dev proc sys; do mount --bind "/$d" "/source/$d"; done
+chroot /source /bin/sh -ec '
+    export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    useradd -m -s /bin/bash labuser
+    test -x /usr/bin/cinnamon
+    test -x /usr/sbin/lightdm
+    cd /home/labuser
+    dd if=/dev/urandom of=before-migration bs=1M count=1 conv=fsync
+    sha256sum before-migration >before-migration.sha256
+    ln before-migration hard-link
+    ln -s before-migration symbolic-link
+    truncate -s 1073741824 sparse-example
+    chmod 0600 before-migration
+    chown -h labuser:labuser before-migration* hard-link symbolic-link sparse-example
+    echo "LABEL=MINTSOURCE / ext4 defaults 0 1" >/etc/fstab
+'
+for d in dev proc sys; do umount "/source/$d"; done
+echo 'UNSPLIT-SYNTHETIC-MINT' >/source/lab-origin
+sync
+umount /source
+/bin/e2fsck -fn /dev/vda
+echo 'PASS prepared separate Mint ext4 source'
+trap - EXIT
+poweroff -f

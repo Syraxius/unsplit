@@ -1,0 +1,11 @@
+PASS 1000 desktop manager writer exits, seed 20261220
+clone-disk 100
+clone-firmware 103
+clone-menu 110
+clone-tpm 93
+write 98
+receipt 94
+pending 101
+switch 93
+rollback-pending 112
+rollback-switch 96

@@ -1,0 +1,44 @@
+Ubuntu Desktop 24.04.4 LTS. Isolated QEMU/KVM, disposable OVMF trust.
+Standalone synthetic NTFS, no Windows or BitLocker. A boot counts only
+after Secure Boot, GNOME, Calculator, the 1 MiB user file and checked
+shutdown. The main and fallback kernels share one installed ext4 root.
+
+The original observer stopped reporting,
+the first shutdown lacked mountpoint, and a later run found the old
+root busy. These runs did not qualify. The current code isolates the
+serial observer and removes submounts before checking the old root.
+
+Development fixture after shutdown fixes
+PASS Secure Boot entry=main kernel=6.8.0-31-generic
+PASS Ubuntu Desktop installed
+PASS Secure Boot entry=main kernel=6.8.0-31-generic
+PASS GNOME Shell + Calculator ext4 25051d7b9f4157913911607615cdd903fc6d3170104e2252ad6517bc53c137c0
+PASS desktop checked shutdown
+PASS Secure Boot entry=fallback kernel=6.8.0-31-lowlatency
+PASS GNOME Shell + Calculator ext4 25051d7b9f4157913911607615cdd903fc6d3170104e2252ad6517bc53c137c0
+PASS desktop checked shutdown
+PASS Secure Boot entry=main kernel=6.8.0-31-generic
+PASS GNOME Shell + Calculator ext4 25051d7b9f4157913911607615cdd903fc6d3170104e2252ad6517bc53c137c0
+PASS desktop checked shutdown
+
+Fresh complete command before integration of the qualification kit
+Starting install
+PASS install
+Starting one
+PASS main 6.8.0-31-generic d188baeaa152b5ea609f26c3791d25ed14d02f2255baf04792548762d54eed0d
+Starting two
+PASS fallback 6.8.0-31-lowlatency d188baeaa152b5ea609f26c3791d25ed14d02f2255baf04792548762d54eed0d
+Starting three
+PASS main 6.8.0-31-generic d188baeaa152b5ea609f26c3791d25ed14d02f2255baf04792548762d54eed0d
+PASS Ubuntu Desktop kernel switch and return
+
+Fresh complete command with the 32 MiB sample and boot session checks
+Starting install
+PASS install
+Starting one
+PASS main 6.8.0-31-generic 6f668431e640f75d18bc32f10a9fafc6caa5b5418773843bd3ae11d588a55557 session=same
+Starting two
+PASS fallback 6.8.0-31-lowlatency 6f668431e640f75d18bc32f10a9fafc6caa5b5418773843bd3ae11d588a55557 session=changed
+Starting three
+PASS main 6.8.0-31-generic 6f668431e640f75d18bc32f10a9fafc6caa5b5418773843bd3ae11d588a55557 session=changed
+PASS Ubuntu Desktop kernel switch and return

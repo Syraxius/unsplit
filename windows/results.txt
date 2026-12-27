@@ -1,0 +1,97 @@
+Unsplit Windows lab | QEMU 8.2.2 | x64 UEFI | 512-byte sectors
+Selected lines from separate guest runs, with trailing whitespace removed.
+
+Microsoft Windows [Version 10.0.26100.1742]
+Stage control
+Microsoft DiskPart version 10.0.26100.1150
+  Disk 0    Online           80 GB    80 GB
+  Disk 1    Online         1024 MB      0 B
+There are no volumes.
+There are no partitions on this disk to show.
+identity = UNSPLITLAB
+identity = UNSPLIT-TEST-0001
+PhysicalDrive0 bytes = 85932900352
+layout = 0, entries = 0
+PASS control
+DONE control
+PASS both 16 MiB guard regions byte for byte
+
+Microsoft Windows [Version 10.0.26100.1742]
+Stage blank
+Microsoft DiskPart version 10.0.26100.1150
+  Disk 0    Online           80 GB    80 GB
+  Disk 1    Online         1024 MB      0 B
+There are no volumes.
+There are no partitions on this disk to show.
+identity = UNSPLITLAB
+identity = UNSPLIT-TEST-0001
+PhysicalDrive0 bytes = 85899345920
+layout = 0, entries = 0
+PASS blank
+Microsoft DiskPart version 10.0.26100.1150
+DiskPart successfully converted the selected disk to GPT format.
+DiskPart succeeded in creating the specified partition.
+DiskPart successfully formatted the volume.
+DiskPart succeeded in creating the specified partition.
+DiskPart successfully formatted the volume.
+DiskPart successfully assigned the drive letter or mount point.
+  Partition 1    System             128 MB  1024 KB
+  Partition 2    Reserved            16 MB   129 MB
+* Partition 3    Primary             79 GB   145 MB
+UNSPLIT-WINPE-MARKER
+DONE blank
+PASS both 16 MiB guard regions byte for byte
+PASS GPT headers and arrays at physical header sectors 32769 and 167804927, FAT32/MSR/NTFS
+
+Microsoft Windows [Version 10.0.26100.1]
+Stage readback
+Microsoft DiskPart version 10.0.26100.1
+  Disk 0    Online           80 GB      0 B        *
+  Disk 1    Online         1024 MB      0 B
+  Volume 0     C   UNSPLIT      NTFS   Partition     79 GB  Healthy
+  Volume 1         SYSTEM       FAT32  Partition    128 MB  Healthy    Hidden
+  Partition 1    System             128 MB  1024 KB
+  Partition 2    Reserved            16 MB   129 MB
+  Partition 3    Primary             79 GB   145 MB
+identity = UNSPLITLAB
+identity = UNSPLIT-TEST-0001
+PhysicalDrive0 bytes = 85899345920
+layout = 1, entries = 3
+PASS readback
+UNSPLIT-WINPE-MARKER
+DONE readback
+PASS both 16 MiB guard regions byte for byte
+PASS GPT headers and arrays at physical header sectors 32769 and 167804927, FAT32/MSR/NTFS
+PASS identical GPT disk and partition identities across boots
+
+Direct boot on a clone | UEFI and boot loader
+Boot files successfully created.
+device                  partition=S:
+path                    \EFI\Microsoft\Boot\bootmgfw.efi
+description             Windows Boot Manager
+Windows Boot Loader
+device                  partition=C:
+path                    \Windows\system32\winload.efi
+description             Windows PreInstallation Environment
+testsigning             Yes
+osdevice                partition=C:
+winpe                   Yes
+
+Direct boot | USB detached | probe report from NTFS
+PASS both outer 16 MiB regions including the firmware GPT unchanged during direct boot
+PASS GPT headers and arrays at physical header sectors 32769 and 167804927, FAT32/MSR/NTFS
+FLAT X:\Windows
+identity = UNSPLITLAB
+identity = UNSPLIT-TEST-0001
+PhysicalDrive0 bytes = 85899345920
+layout = 1, entries = 3
+PASS readback
+UNSPLIT-WINPE-MARKER
+UNSPLIT-FLAT-OK
+
+PASS direct UEFI boot of WinPE from shifted NTFS
+
+Host checks
+PASS Unsplit mapping, CDB bounds, retry restoration and capacity
+Lean (version 4.16.0, x86_64-unknown-linux-gnu, commit 128a1e6b0a82, Release)
+PASS Lean checked Window.lean

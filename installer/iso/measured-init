@@ -1,0 +1,72 @@
+#!/bin/busybox sh
+# Disposable shim + virtual TPM test only. No BitLocker volume or real key.
+export PATH=/bin LC_ALL=C
+/bin/busybox --install -s /bin 2>/dev/null || :
+set -eu
+trap 'echo FAIL-TPM; poweroff -f' EXIT
+[ "$$" = 1 ] && [ "$0" = /init ] || exit 1
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+[ "$(cat /sys/class/dmi/id/product_name)" = UnsplitTpmLab ]
+if [ -f /pcr-phase ]; then
+    . /pcr-phase
+else
+    insmod /efivarfs.ko
+    mount -t efivarfs -o ro efivarfs /sys/firmware/efi/efivars
+    test -n "$(ls /sys/firmware/efi/efivars/StubPcrKernelImage-*)"
+    measure() { systemd-pcrextend --tpm2-device=/dev/tpmrm0 --bank=sha256 --pcr=11 "$1"; }
+fi
+[ -c /dev/tpmrm0 ]
+[ -s /.extra/tpm2-pcr-signature.json ]
+[ -s /.extra/tpm2-pcr-public-key.pem ]
+while read -r mod; do case "$mod" in *nvme*) insmod "$mod" ;; esac; done </load
+sleep 1
+unset disk
+for n in /sys/class/nvme/nvme*; do
+    if [ "$(tr -d ' ' <"$n"/serial)" = UOS-TOKEN ]; then disk=${n##*/}n1; fi
+done
+[ "$(cat /sys/block/$disk/size)" = 16384 ]
+disk=/dev/$disk
+umask 077
+mount -t tmpfs -o size=4m,mode=0700 tmpfs /run
+cd /run
+measure enter-initrd
+unseal() {
+    SYSTEMD_LOG_LEVEL=debug systemd-creds decrypt --name=unsplit-test \
+        --tpm2-device=/dev/tpmrm0 --tpm2-signature=/.extra/tpm2-pcr-signature.json \
+        /run/demo.cred - 2>/run/error
+}
+reject() {
+    if unseal > /dev/null; then exit 1; fi
+    grep -Fq "Couldn't find signature for this PCR bank, PCR index and public key." /run/error
+}
+role=$(cat /case)
+case "$role" in enroll|other|upgrade) ;; *) exit 1 ;; esac
+if [ "$role" = enroll ]; then
+    head -c 32 /dev/urandom >random
+    sha256sum random >digest
+    systemd-creds encrypt --name=unsplit-test --with-key=tpm2-with-public-key \
+        --tpm2-device=/dev/tpmrm0 --tpm2-pcrs=7+12+13 \
+        --tpm2-public-key=/.extra/tpm2-pcr-public-key.pem --tpm2-public-key-pcrs=11 \
+        - /run/demo.cred <random
+    rm random
+    tar -cf "$disk" demo.cred digest
+    sync
+else
+    tar -xf "$disk" demo.cred digest
+fi
+if [ "$role" = other ]; then
+    reject
+    echo 'PASS independent policy refused'
+else
+    unseal >random
+    sha256sum -cs digest
+    rm random
+    echo "PASS $role correct dummy token"
+    measure leave-initrd
+    reject
+    echo 'PASS late request refused'
+fi
+trap - EXIT
+poweroff -f

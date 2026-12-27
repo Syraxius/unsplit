@@ -1,0 +1,132 @@
+#!/bin/sh
+# Signed early userspace for a disposable, synthetic SATA disk only.
+[ "$$" = 1 ] && [ "$0" = /init ] && { [ -f /alpine.tar.gz ] || [ -f /desktop ]; } || exit 1
+export PATH=/bin LC_ALL=C
+/bin/busybox --install -s /bin
+set -eu
+trap 'echo "FAIL early boot line=$LINENO"; poweroff -f' EXIT
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t efivarfs -o ro efivarfs /sys/firmware/efi/efivars
+sb=$(cat /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | od -An -tu1 -j4 -N1)
+echo "SecureBoot = $sb"
+test "$((sb))" -eq 1
+echo 'PASS Linux Secure Boot'
+for name in $(cat /module-order); do insmod "/$name.ko"; done
+for n in $(seq 20); do
+    if test -b /dev/sda3 || test -b /dev/sdb3; then break; fi
+    sleep 1
+done
+disk=
+token=
+for dev in /sys/block/sd*; do
+    if grep -q '^UNSPLIT-AUTH-LAB *$' "$dev/device/model"; then
+        test -z "$disk"
+        test "$(cat "$dev/size")" = 167772160
+        disk=/dev/${dev##*/}
+    else
+        test -z "$token"
+        grep -q '^LABTOKEN *$' "$dev/device/model"
+        test "$(cat "$dev/size")" = 131072
+        token=/dev/${dev##*/}
+    fi
+done
+test -n "$disk"
+test -b "${disk}3"
+test ! -e /dev/dm-0
+slot=$(cat /id)
+case "$slot" in xa|xb) ;; *) exit 1 ;; esac
+echo "START slot=$slot"
+if test -f /desktop && test -b /dev/vda && test "$(cat /sys/block/vda/ro)" = 0; then
+    . /seed
+    exit 1
+fi
+mkdir -p /dev/mapper /run/cryptsetup
+if test -n "$token"; then
+    mount -t vfat -o ro,noexec,nodev,nosuid "$token" /token
+    test -f /token/optd.tag || test -f /token/OPTD.TAG
+fi
+if test -f /tpm-boot; then
+    . /tpm-boot
+else
+    test -n "$token"
+    set -- /token/*.[Bb][Ee][Kk]
+    if ! test -f "$1"; then
+        test ! -e /dev/dm-0
+        echo 'REFUSE no external key, Windows volume not opened'
+        trap - EXIT
+        poweroff -f
+        exit 0
+    fi
+    test $# = 1
+fi
+umount /sys/firmware/efi/efivars
+echo 'Opening lab volume'
+cryptsetup open --batch-mode --type bitlk --key-file "$1" "${disk}3" win
+if test -f /tpm-boot; then
+    rm /run/secret/key
+    umount /run/secret
+else
+    umount /token
+fi
+test -b /dev/dm-0
+echo 'PASS authorized BitLocker open'
+ntfs-3g.probe --readwrite /dev/dm-0
+mount -t ntfs3 -o ro,nosuid,nodev,noexec /dev/dm-0 /host
+dir=/host/Unsplit
+test ! -e /host/hiberfil.sys
+test ! -L "$dir"
+test "$(tr -d '\r\n' <"$dir/seed.txt")" = US-WIN-AUTH-LAB
+img="$dir/$slot-root.img"
+test ! -L "$img"
+if test -f /desktop; then
+    . /capacity
+    . /desktop
+    exit 1
+fi
+bytes=268435456
+if test -f /capacity; then
+    . /capacity
+    bytes=85899345920
+    # Leave room for initialization before any writable NTFS mount.
+    if test "$(free_kib /host)" -lt 2097152; then
+        umount /host
+        cryptsetup close win
+        echo 'REFUSE insufficient free space before initialization'
+        trap - EXIT
+        poweroff -f
+        exit 0
+    fi
+fi
+umount /host
+mount -t ntfs3 -o sparse,nosuid,nodev,noexec /dev/dm-0 /host
+fresh=0
+if ! test -e "$img"; then
+    fresh=1
+    truncate -s "$bytes" "$img"
+    set --
+    if test -f /capacity; then set -- -i 1048576; fi
+    /bin/mke2fs -q -t ext4 -F -m 0 -b 4096 "$@" -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$img"
+fi
+test "$(stat -c %h:%s "$img")" = "1:$bytes"
+losetup /dev/loop0 "$img"
+/bin/e2fsck -fn /dev/loop0
+mount -t ext4 /dev/loop0 /linux
+if test "$fresh" = 1; then
+    tar -xzf /alpine.tar.gz -C /linux
+    cp /session /linux/sbin/lab
+    cp /id /linux/slot
+    mkdir /linux/host /linux/shutdown
+fi
+test "$(cat /linux/slot)" = "$slot"
+mount -t tmpfs tmpfs /linux/shutdown
+mkdir /linux/shutdown/old
+if test -f /capacity; then
+    reserve_space
+    cp /capacity /linux/shutdown/
+fi
+cp -a /bin /lib /lib64 /finish /id /linux/shutdown/
+for name in host dev proc sys; do mount -o move "/$name" "/linux/$name"; done
+export PATH=/sbin:/bin:/usr/bin:/usr/sbin
+exec switch_root /linux /sbin/lab

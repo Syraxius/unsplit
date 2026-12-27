@@ -1,0 +1,107 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ "$0" = /init ] && [ -s /entry ] || exit 1
+export PATH=/bin LC_ALL=C
+/bin/busybox --install -s /bin
+set -eu
+trap 'echo "FAIL desktop init line=$LINENO"; poweroff -f' EXIT
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t efivarfs -o ro efivarfs /sys/firmware/efi/efivars
+sb=$(cat /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | od -An -tu1 -j4 -N1)
+test "$((sb))" -eq 1
+echo "PASS Secure Boot entry=$(cat /entry) kernel=$(uname -r)"
+umount /sys/firmware/efi/efivars
+for m in libahci ahci ntfs3 nls_utf8 nls_iso8859-1 overlay; do insmod "/$m.ko"; done
+for i in $(seq 20); do test -b /dev/sda && break; sleep 1; done
+grep -q '^UNSPLIT-DESK-LAB *$' /sys/block/sda/device/model
+test "$(cat /sys/block/sda/size)" = 92274688
+test ! -e /dev/sdb
+ntfs-3g.probe --readwrite /dev/sda
+mount -t ntfs3 -o ro,nosuid,nodev,noexec /dev/sda /outer
+test "$(cat /outer/LAB.TXT)" = UNSPLIT-DESKTOP-VM
+test ! -e /outer/hiberfil.sys
+test ! -L /outer/ubuntu.img
+umount /outer
+mount -t ntfs3 -o sparse,nosuid,nodev,noexec /dev/sda /outer
+img=/outer/ubuntu.img
+if test -b /dev/vda; then
+    test ! -e "$img"
+    test -b /dev/vdb
+    test -b /dev/vdc
+    mount -t squashfs -o ro /dev/vda /base
+    mount -t squashfs -o ro /dev/vdb /extra
+    mount -t overlay overlay -o lowerdir=/extra:/base /merged
+    grep -q '^VERSION_ID="24.04"' /merged/etc/os-release
+    echo 'INSTALL copying Ubuntu Desktop'
+    truncate -s 34359738368 "$img"
+    /bin/mke2fs -q -F -t ext4 -b 4096 -m 0 -i 32768 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$img"
+    losetup /dev/loop0 "$img"
+    mount -t ext4 /dev/loop0 /system
+    /bin/cp -a /merged/. /system/
+    echo 'INSTALL userspace copied'
+    tar -xf /dev/vdc -C /system
+    for d in dev proc sys; do mount --bind "/$d" "/system/$d"; done
+    chroot /system /bin/sh -ec '
+        export PATH=/usr/sbin:/usr/bin:/bin:/sbin
+        for k in 6.8.0-31-generic 6.8.0-31-lowlatency; do depmod "$k"; done
+        useradd -m -s /bin/bash labuser
+        test -x /usr/bin/gnome-shell
+        test -x /usr/sbin/gdm3
+        test -d /usr/lib/systemd/system
+    '
+    for d in dev proc sys; do umount "/system/$d"; done
+    mkdir -p /system/etc/gdm3 /system/etc/xdg/autostart /system/etc/systemd/system/multi-user.target.wants
+    echo 'unsplit-desktop' >/system/etc/hostname
+    echo '127.0.1.1 unsplit-desktop' >>/system/etc/hosts
+    echo '/dev/loop0 / ext4 defaults 0 0' >/system/etc/fstab
+    echo -e '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=labuser\nWaylandEnable=false' >/system/etc/gdm3/custom.conf
+    ln -sf /usr/lib/systemd/system/graphical.target /system/etc/systemd/system/default.target
+    ln -sf /usr/lib/systemd/system/gdm.service /system/etc/systemd/system/display-manager.service
+    cat >/system/etc/xdg/autostart/unsplit.desktop <<'UNIT'
+[Desktop Entry]
+Name=Unsplit desktop lab
+Type=Application
+Exec=/usr/local/bin/unsplit-login
+UNIT
+    cat >/system/etc/systemd/system/observe.service <<'UNIT'
+[Unit]
+Description=Observe the disposable GNOME session
+After=systemd-user-sessions.service
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/observe
+StandardOutput=journal+console
+StandardError=journal+console
+[Install]
+WantedBy=multi-user.target
+UNIT
+    ln -s ../observe.service /system/etc/systemd/system/multi-user.target.wants/observe.service
+    sync
+    umount /system
+    /bin/e2fsck -fn /dev/loop0
+    losetup -d /dev/loop0
+    umount /outer
+    echo 'PASS Ubuntu Desktop installed'
+    trap - EXIT
+    poweroff -f
+    exit 0
+fi
+test "$(stat -c %h:%s "$img")" = 1:34359738368
+losetup /dev/loop0 "$img"
+/bin/e2fsck -fn /dev/loop0
+mount -t ext4 /dev/loop0 /system
+cp /observe /system/usr/local/sbin/observe
+cp /login.py /system/usr/local/bin/unsplit-login
+cp /qualify.py /system/usr/local/bin/unsplit-qualify.py
+chmod 644 /system/usr/local/bin/unsplit-qualify.py
+mount -t tmpfs tmpfs /system/run
+dir=/system/run/initramfs
+mkdir -p "$dir"
+mount -t tmpfs tmpfs "$dir"
+mkdir -p "$dir"/outer "$dir"/sys "$dir"/proc "$dir"/dev "$dir"/oldroot "$dir"/tmp
+cp -a /bin /lib /lib64 /shutdown "$dir/"
+mount -o move /outer "$dir/outer"
+for d in dev proc sys; do mount -o move "/$d" "/system/$d"; done
+export PATH=/usr/sbin:/usr/bin:/bin:/sbin
+exec switch_root /system /sbin/init

@@ -1,0 +1,283 @@
+#!/bin/busybox sh
+# Native systemd root prepared by the isolated converter. No shell text from
+# the command line, Windows volume or guest configuration is evaluated.
+export PATH=/bin LC_ALL=C HOME=/tmp
+/bin/busybox --install -s /bin 2>/dev/null
+set -eu
+set -o pipefail
+umask 077
+[ "$$" = 1 ]
+. /profile
+dir=/run/initramfs
+outer=$dir/outer
+readonly outer
+host=$outer
+max_ceiling=1099511627776
+step() { echo "Unsplit    $1"; }
+stop() { echo "Unsplit    $1"; exit 1; }
+. /capacity
+dest="$outer/UnsplitOS-$token"
+img=$dest/system.raw
+loop=
+mapped=
+phase=init
+mounted() { grep -qs " $1 " /proc/self/mounts; }
+cleanup_storage() {
+    # A move may have succeeded even when the mount helper failed. Inspect
+    # the kernel's view and put /proc back first so subsequent checks work.
+    if [ "$phase" = handoff ]; then
+        if [ ! -r /proc/self/mounts ]; then
+            /bin/mount -n --no-canonicalize --move /newroot/proc /proc || return 1
+        fi
+        for child in dev sys run; do
+            if mounted "/newroot/$child"; then
+                /bin/mount -n --no-canonicalize --move "/newroot/$child" "/$child" || return 1
+            fi
+        done
+    fi
+    [ -r /proc/self/mounts ] || { [ "$phase" = init ]; return; }
+    for path in /run/secret /run/key /run/esp "$guard" /newroot; do
+        if [ -n "$path" ] && mounted "$path"; then /bin/umount -n "$path" || return 1; fi
+    done
+    if [ -n "$loop" ]; then
+        if [ -e "/sys/class/block/${loop##*/}/loop/backing_file" ]; then
+            /bin/losetup -d "$loop" || return 1
+            [ ! -e "/sys/class/block/${loop##*/}/loop/backing_file" ] || return 1
+        fi
+        loop=
+    fi
+    if mounted "$outer"; then
+        /bin/sync -f "$outer" || return 1
+        /bin/umount -n "$outer" || return 1
+    fi
+    if [ -n "$mapped" ]; then
+        DM_DISABLE_UDEV=1 /bin/cryptsetup close "$mapped" || return 1
+        mapped=
+    fi
+    if [ -n "$writable" ]; then /bin/blockdev --setro "$writable" || return 1; fi
+}
+guard=
+writable=
+fail() {
+    trap - EXIT
+    set +e
+    echo "UNSPLIT-STOP $phase"
+    /bin/sync
+    until cleanup_storage; do
+        echo "Unsplit    Waiting for storage cleanup. Keep power connected."
+        sleep 5
+    done
+    echo "Keep power connected. After shutdown, start Windows Boot Manager and check the Linux installation in Unsplit."
+    sleep 15
+    poweroff -f
+    while :; do sleep 60; done
+}
+trap fail EXIT
+/bin/mount -n -t devtmpfs devtmpfs /dev
+/bin/mount -n -t proc proc /proc
+/bin/mount -n -t sysfs sysfs /sys
+/bin/mount -n -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
+phase=drivers
+[ "$(uname -r)" = "$release" ]
+while read -r mod; do insmod "$mod"; done </load
+grep -qw ntfs3 /proc/filesystems
+grep -qw ext4 /proc/filesystems
+[ -d /sys/module/loop ]
+field() { /bin/blkid -p -s "$2" -o value "$1" | tr A-Z a-z; }
+check_root() {
+    [ "$(field "$1" TYPE)" = ext4 ] && [ "$(field "$1" UUID)" = "$new_uuid" ] || exit 1
+    /bin/dumpe2fs -h "$1" >/tmp/super 2>/dev/null
+    grep -Eq '^Filesystem state:[[:space:]]+clean$' /tmp/super
+    if grep -qw needs_recovery /tmp/super; then exit 1; fi
+    /bin/e2fsck -fn "$1" >/tmp/root-check.log 2>&1 || {
+        status=$?
+        cat /tmp/root-check.log
+        exit "$status"
+    }
+    /bin/mount -n -t ext4 -o ro,noload,noatime,nodev,nosuid "$1" /newroot
+    [ "$(stat -c '%a:%u:%g' /newroot)" = 755:0:0 ]
+    for d in dev proc sys run etc; do [ -d "/newroot/$d" ] && [ ! -L "/newroot/$d" ]; done
+    [ -f /newroot/etc/fstab ] && [ ! -L /newroot/etc/fstab ] && [ ! -s /newroot/etc/crypttab ]
+    [ -x /newroot/usr/lib/systemd/systemd ] && [ -d "/newroot/usr/lib/modules/$release" ]
+    [ "$(/bin/sha256sum /newroot/boot/unsplit/kernel | cut -d' ' -f1)" = "$kernel_hash" ]
+    if [ -s /tmp/restart-proof ]; then
+        /bin/trial-clock /newroot --native "$(cut -d' ' -f7 /tmp/restart-proof)" >/dev/null
+    else
+        /bin/trial-clock /newroot --native >/dev/null
+    fi
+    /bin/umount -n /newroot
+}
+# This branch has no write path, even if explicitly selected by a boot editor.
+if grep -qw 'unsplit.verify=1' /proc/cmdline; then
+    phase=preflight
+    [ "$(cat /sys/class/dmi/id/product_name)" = UnsplitVerify ]
+    sleep 2
+    [ "$(cat /sys/class/nvme/nvme0/serial | tr -d ' ')" = UOS-VERIFY ]
+    # QEMU's read-only backend need not advertise NVMe write protection.
+    /bin/blockdev --setro /dev/nvme0n1
+    [ "$(cat /sys/class/block/nvme0n1/ro)" = 1 ]
+    check_root /dev/nvme0n1
+    echo "UNSPLIT-VERIFIED $new_uuid $release"
+    trap - EXIT
+    poweroff -f
+fi
+phase=identify
+[ -d /sys/firmware/efi ]
+part=$(tr ' ' '\n' </proc/cmdline | sed -n 's/^unsplit.part=//p')
+[ "${#part}" = 36 ]
+echo "$part" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+win=
+i=0
+while [ -z "$win" ]; do
+    i=$((i+1)); [ "$i" -le 30 ]
+    sleep 1
+    for p in /sys/class/block/*/partition; do
+        [ -f "$p" ] || continue
+        n=$(basename "${p%/*}")
+        case "$n" in nvme[0-9]*n[0-9]*p[0-9]*|sd[a-z][0-9]*|mmcblk[0-9]*p[0-9]*) ;; *) continue ;; esac
+        dev="/dev/$n"
+        [ -b "$dev" ] || continue
+        if [ "$(field "$dev" PART_ENTRY_UUID || :)" = "$part" ]; then
+            [ -z "$win" ]
+            win=$dev
+        fi
+    done
+done
+[ "$(field "$win" PART_ENTRY_TYPE)" = ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 ]
+parent=$(dirname "$(readlink -f "/sys/class/block/$(basename "$win")")")
+for p in "$parent"/*/partition; do
+    [ -f "$p" ] || continue
+    device=/dev/$(basename "${p%/*}")
+    [ -b "$device" ] || continue
+    /bin/blockdev --setro "$device"
+    [ "$(/bin/blockdev --getro "$device")" = 1 ]
+done
+[ "$(/bin/blockdev --getro "$win")" = 1 ]
+if [ -f /protected-host ]; then
+    phase=unlock
+    . /protected-host
+    open_host ro
+fi
+[ "$(field "$win" TYPE)" = ntfs ]
+mkdir "$dir"
+/bin/mount -n -t tmpfs -o mode=700,size=96M tmpfs "$dir"
+for d in outer sys proc dev oldroot tmp run; do mkdir "$dir/$d"; done
+cp -a /bin /lib /lib64 /shutdown /profile "$dir/"
+echo "$win" >"$dir/host-device"
+phase=windows
+ntfs-3g.probe --readonly "$win"
+ntfsinfo -m "$win" >/tmp/volume
+grep -Eq 'Volume Flags:[[:space:]]+0x0000[[:space:]]*$' /tmp/volume
+restart=no
+if [ -f /protected-host ] || [ -f /restart-only ]; then restart=yes; fi
+return_windows() {
+    # Firmware has consumed BootNext. Only these one-shot builds require
+    # Windows first. Never reboot past a failed cleanup or a writable mount.
+    [ "$restart" = yes ] && [ "$phase" = windows ] && [ -z "$loop" ] &&
+        [ "$(/bin/blockdev --getro "$win")" = 1 ] &&
+        grep -q "^$win $outer ntfs3 ro," /proc/self/mounts || exit 1
+    /bin/umount -n "$outer"
+    if [ -n "$mapped" ]; then
+        /bin/cryptsetup close "$mapped"
+        mapped=
+    fi
+    if mounted /run/secret; then /bin/umount -n /run/secret; fi
+    step "Returning to Windows. Choose Boot once in Unsplit and restart immediately."
+    sleep 4
+    reboot -f
+    exit 1
+}
+check_files() {
+    if [ "$restart" = yes ]; then
+        /bin/restart-header "$outer" || return_windows
+        if [ "$1" = first ]; then
+            GCONV_PATH=/lib/gconv /bin/restart-check "$outer" "$part" "$token" >/tmp/restart-proof || return_windows
+        else
+            GCONV_PATH=/lib/gconv /bin/restart-check "$outer" "$part" "$token" --repeat </tmp/restart-proof || return_windows
+        fi
+    else
+        /bin/trial-hibernation "$outer"
+    fi
+    [ -d "$outer/Windows/System32" ] && [ -d "$outer/Users" ] || exit 1
+    [ -d "$dest" ] && [ ! -L "$dest" ] || exit 1
+    [ -f "$dest/complete" ] && [ ! -L "$dest/complete" ] || exit 1
+    printf '%s\n' "$token" | /bin/cmp -s - "$dest/complete"
+    for p in "$dest"/active09 "$dest"/stop09-*; do
+        if [ -e "$p" ] || [ -L "$p" ]; then exit 1; fi
+    done
+    if [ -e "$dest/closed" ] || [ -L "$dest/closed" ]; then
+        [ "$restart" = no ] || exit 1
+        [ -f "$dest/closed" ] && [ ! -L "$dest/closed" ] && [ "$(stat -c %h "$dest/closed")" = 1 ] || exit 1
+        printf '%s\n' "$new_uuid" | /bin/cmp -s - "$dest/closed"
+    fi
+    [ -f "$img" ] && [ ! -L "$img" ] && [ "$(stat -c %h "$img")" = 1 ] || exit 1
+    free=$(/bin/df -B1 --output=avail "$outer" | tail -1)
+    capacity_check
+    alloc=$(($(stat -c %b "$img")*512))
+    [ "$alloc" -gt 0 ] && [ "$alloc" -le "$current" ] || exit 1
+}
+/bin/mount -n -t ntfs3 -o ro,noexec,nosuid,nodev,noatime "$win" "$outer"
+check_files first
+phase=root-check
+step "Checking Linux storage. Keep power connected."
+loop=$(/bin/losetup -r -f --show "$img")
+check_root "$loop"
+# A partially extended file is not a successful resize.
+[ "$(awk '/^Block size:/ {print $3}' /tmp/super)" = 4096 ]
+[ "$(( $(awk '/^Block count:/ {print $3}' /tmp/super) * 4096 ))" = "$current" ]
+/bin/losetup -d "$loop"
+loop=
+if [ "$restart" = yes ]; then
+    phase=windows
+    check_files repeat
+    cp "$dest/switch" "$dir/switch"
+fi
+if [ -f /protected-tpm ] && [ "$enroll" = yes ]; then
+    phase=enroll
+    publish_credential
+fi
+/bin/umount -n "$outer"
+phase=activate
+if [ -n "$mapped" ]; then
+    /bin/cryptsetup close "$mapped"
+    mapped=
+    writable=$physical
+    open_host rw
+    echo "$win" >"$dir/host-device"
+    echo "$physical" >"$dir/encrypted-device"
+else
+    writable=$win
+    /bin/blockdev --setrw "$win"
+fi
+ntfs-3g.probe --readwrite "$win"
+# Keep the verified device path stable across the pivot. util-linux can
+# otherwise record a /dev/mapper alias that disappears when udev stops.
+/bin/mount -n --no-canonicalize -t ntfs3 -o rw,sparse,noexec,nosuid,nodev,noatime "$win" "$outer"
+grep -q "^$win $outer ntfs3 rw," /proc/self/mounts
+check_files repeat
+loop=$(/bin/losetup -f --show "$img")
+[ "$(field "$loop" UUID)" = "$new_uuid" ]
+echo "$loop" >"$dir/device"
+(set -C; printf '%s\n' "$token" >"$dest/active09")
+if [ "$restart" = yes ]; then
+    /bin/cmp -s "$dir/switch" "$dest/restart.req"
+    rm "$dest/restart.req"
+fi
+if [ -f "$dest/closed" ]; then rm "$dest/closed"; fi
+/bin/sync -f "$outer"
+phase=capacity
+capacity_extend
+/bin/mount -n -t ext4 -o rw,noatime,nodiscard,errors=remount-ro "$loop" /newroot
+capacity_guard
+umask 022
+if [ -f /label-checker ]; then
+    mkdir -p /run/systemd/system/sysinit.target.wants
+    cp /label-checker /run/label-checker
+    cp /unsplit-label.service /run/systemd/system/
+    ln -s ../unsplit-label.service /run/systemd/system/sysinit.target.wants/unsplit-label.service
+fi
+phase=handoff
+for d in run sys dev proc; do /bin/mount -n --move "/$d" "/newroot/$d"; done
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/
+unset LC_ALL
+exec /bin/busybox switch_root /newroot /sbin/init

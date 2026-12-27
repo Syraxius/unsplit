@@ -1,0 +1,124 @@
+#!/bin/sh
+# PID 1 of the disposable pool VM. No host block devices are attached.
+[ "$$" = 1 ] && [ "$0" = /init ] && [ -f /dm-thin-pool.ko ] || exit 1
+export PATH=/bin LC_ALL=C
+/bin/busybox --install -s /bin
+set -eu
+trap 'poweroff -f' EXIT
+mount -t devtmpfs devtmpfs /dev
+mount -t sysfs sysfs /sys
+mount -t proc proc /proc
+for mod in libcrc32c dm-bufio dm-bio-prison dm-persistent-data dm-thin-pool ntfs3; do
+    insmod "/$mod.ko"
+done
+if [ -d /sys/firmware/efi ]; then fw=UEFI; else fw=BIOS; fi
+mkdir -p /dev/mapper
+serial=$(cat /sys/block/vda/serial)
+echo "Linux $(uname -r) firmware=$fw serial=$serial"
+test "$(cat /sys/block/vda/vda2/start)" = 264192
+test "$(cat /sys/block/vda/vda2/size)" = 524288
+test "$(cat /sys/block/vda/vda3/start)" = 788480
+test "$(cat /sys/block/vda/vda3/size)" = 32768
+
+# The test disk has 256 MiB for shared data and 16 MiB for mapping metadata.
+# In this minimal guest there are no other DM devices. IDs 1 and 2 persist.
+table="0 524288 thin-pool /dev/vda3 /dev/vda2 128 128"
+case "$serial" in
+    lab-provision)
+        test "$fw" = UEFI
+        test "$(blockdev --getro /dev/vda)" = 0
+        test "$(dd if=/dev/vda2 bs=1 count=12 2>/dev/null)" = BOOTLAB:pool
+        # Only provision a previously unused metadata area.
+        dd if=/dev/vda3 bs=4096 count=1 2>/dev/null | cmp -n 4096 - /dev/zero
+        dmsetup create pool --table "$table 2 no_discard_passdown error_if_no_space"
+        dmsetup message pool 0 'create_thin 1'
+        dmsetup message pool 0 'create_thin 2'
+        ;;
+    lab-root-ext4|lab-root-ntfs)
+        dmsetup create pool --table "$table 2 no_discard_passdown read_only"
+        ;;
+    *) exit 1 ;;
+esac
+
+# This is data capacity in the shared allocator. Individual filesystems still
+# report their own counts and may each require extra space for metadata.
+pool_status() {
+    dmsetup status pool | awk '
+        $3 == "thin-pool" && $6 ~ /^[0-9]+\/[0-9]+$/ {
+            split($6, a, "/")
+            printf "Shared pool free: %.2f MiB (%d of %d chunks)\n", (a[2]-a[1])/16, a[2]-a[1], a[2]
+            ok=1
+        }
+        END { if (!ok) exit 1 }
+    '
+}
+
+# First boot provisions both volumes. Cold boots can select either logical disk.
+if [ "$serial" = lab-provision ]; then
+    dmsetup create lin --table "0 524288 thin /dev/dm-0 1"
+    dmsetup create win --table "0 524288 thin /dev/dm-0 2"
+    /bin/mke2fs -q -F -m 0 -t ext4 -b 4096 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 /dev/dm-1
+    mkntfs -Q -F -q -p 0 -H 255 -S 63 /dev/dm-2
+    mount -t ext4 -o discard /dev/dm-1 /lin
+    mount -t ntfs3 -o discard /dev/dm-2 /win
+    for dir in /lin /win; do
+        mkdir "$dir/bin" "$dir/dev" "$dir/sys" "$dir/proc"
+        cp /bin/busybox "$dir/bin"
+        cat > "$dir/check.sh" <<'CHECK'
+set -eu
+trap '/bin/busybox poweroff -f' EXIT
+test "$$" = 1
+read -r name < /identity
+test "$name" = "$2"
+/bin/busybox grep "^/dev/dm-1 / $3 ro," /proc/mounts
+echo "PASS $1 root $name in pool"
+CHECK
+    done
+    echo ext4 > /lin/identity
+    echo ntfs > /win/identity
+
+    # Read physical pool usage, independently of either filesystem's df.
+    used_chunks() {
+        dmsetup status pool | awk '{split($6,a,"/"); print a[1]}'
+    }
+    report() {
+        sync
+        echo "=== $1"
+        dmsetup status pool
+        pool_status
+        df -k /lin /win
+    }
+    report "Both roots installed"
+    for dir in /lin /win; do
+        before=$(used_chunks)
+        dd if=/dev/zero of="$dir/testfile" bs=1M count=160 conv=fsync 2>/dev/null
+        report "$dir wrote 160 MiB"
+        peak=$(used_chunks)
+        test $((peak - before)) -ge 2544
+        rm "$dir/testfile"
+        sync
+        fstrim "$dir"
+        report "$dir deleted and trimmed"
+        test $((peak - $(used_chunks))) -ge 2544
+    done
+    umount /lin
+    umount /win
+    /bin/e2fsck -nf /dev/dm-1
+    dmsetup remove lin
+    dmsetup remove win
+    dmsetup remove pool
+    sync
+    echo "PASS $fw setup both in pool"
+    exit 0
+fi
+
+case "$serial" in
+    lab-root-ext4) id=1; name=ext4; driver=ext4 ;;
+    lab-root-ntfs) id=2; name=ntfs; driver=ntfs3 ;;
+esac
+dmsetup create root --readonly --table "0 524288 thin /dev/dm-0 $id"
+dmsetup status pool
+pool_status
+mount -t "$driver" -o ro /dev/dm-1 /lin
+for fs in dev sys proc; do mount -o move "/$fs" "/lin/$fs"; done
+exec switch_root /lin /bin/busybox sh /check.sh "$fw" "$name" "$driver"

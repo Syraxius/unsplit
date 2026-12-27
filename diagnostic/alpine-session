@@ -1,0 +1,53 @@
+#!/bin/sh
+# A single-purpose init for this Alpine root. Never run in an installed OS.
+set -eu
+export PATH=/bin:/usr/bin:/sbin:/usr/sbin
+[ "$$" = 1 ] && [ -f /run/phase ] && [ -x /run/finish ] || exit 1
+finish() {
+    if [ -n "${logger_pid:-}" ]; then
+        kill "$logger_pid" 2>/dev/null || true
+        wait "$logger_pid" 2>/dev/null || true
+    fi
+    exec /run/finish
+}
+trap finish EXIT
+umask 077
+[ "$(readlink /proc/1/exe)" = /bin/busybox ]
+[ "$(cat /etc/alpine-release)" = 3.22.8 ]
+[ "$(id -u)" = 0 ]
+grep -q '^/dev/loop2 / ext4 ro,' /proc/mounts
+grep -q '^/dev/loop0 /run/outer ntfs3 ' /proc/mounts
+[ ! -e /unsplit-probe ]
+[ ! -e /sys/block/nvme0n1 ]
+apk --no-network info -e busybox >/dev/null
+# Exercise a second userspace process and the local logging socket.
+syslogd -n -O /run/messages &
+logger_pid=$!
+for i in 1 2 3 4 5; do [ -S /dev/log ] && break; sleep 1; done
+logger -t unsplit 'Alpine booted from ext4'
+for i in 1 2 3 4 5; do
+    grep -q 'Alpine booted from ext4' /run/messages 2>/dev/null && break
+    sleep 1
+done
+grep -q 'Alpine booted from ext4' /run/messages
+phase=$(cat /run/phase)
+case "$phase" in
+    A)
+        grep -q '^/dev/loop1 /home ext4 rw,' /proc/mounts
+        set -C
+        dd if=/dev/urandom bs=256k count=128 2>/run/dd.log >/home/sample
+        sum=$(sha256sum /home/sample)
+        printf '%s' "${sum%% *}" >/home/sample.sha
+        sync
+        ;;
+    B)
+        grep -q '^/dev/loop1 /home ext4 ro,' /proc/mounts
+        grep -q '^/dev/loop0 /run/outer ntfs3 ro,' /proc/mounts
+        grep -q '^/dev/paired /run/usb vfat ro,' /proc/mounts
+        ;;
+    *) exit 1 ;;
+esac
+[ "$(wc -c </home/sample)" -eq 33554432 ]
+sum=$(sha256sum /home/sample)
+[ "${sum%% *}" = "$(cat /home/sample.sha)" ]
+printf '%s' "${sum%% *}" >/run/verified

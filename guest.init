@@ -1,0 +1,155 @@
+#!/bin/sh
+# For PID 1 of the disposable guest only. Never source this file.
+[ "$$" = 1 ] && [ "$0" = /init ] && [ -f /dm-thin-pool.ko ] || exit 1
+export PATH=/bin LC_ALL=C
+/bin/busybox --install -s /bin
+set -eu
+trap 'poweroff -f' EXIT
+mount -t devtmpfs devtmpfs /dev
+mount -t sysfs sysfs /sys
+mount -t proc proc /proc
+mount -t tmpfs -o size=460m tmpfs /tmp
+for name in libcrc32c dm-bufio dm-bio-prison dm-persistent-data dm-thin-pool ntfs3; do
+    insmod "/$name.ko"
+done
+uname -r
+mkdir -p /dev/mapper
+dmsetup version
+free_kib() { df -k "$1" | tail -1 | awk '{print $4}'; }
+show() {
+    sync
+    echo "=== $1"
+    if [ -f /win/linux.img ]; then
+        echo "NTFS allocation for linux.img in 512-byte blocks: $(stat -c %b /win/linux.img)"
+    else
+        dmsetup status pool
+    fi
+    df -k /win /lin
+}
+make_ntfs() { mkntfs -Q -F -q -p 0 -H 255 -S 63 "$1"; }
+make_ext4() {
+    /bin/mke2fs -q -F -m 0 -t ext4 -b 4096 \
+        -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$1"
+}
+# A. Two equally sized logical volumes over a 1 GiB thin pool.
+truncate -s 16M /tmp/meta
+truncate -s 1024M /tmp/data
+losetup /dev/loop0 /tmp/meta
+losetup /dev/loop1 /tmp/data
+dmsetup create pool --table "0 2097152 thin-pool /dev/loop0 /dev/loop1 128 128 1 no_discard_passdown"
+dmsetup message pool 0 "create_thin 1"
+dmsetup message pool 0 "create_thin 2"
+dmsetup create win --table "0 2097152 thin /dev/dm-0 1"
+dmsetup create lin --table "0 2097152 thin /dev/dm-0 2"
+make_ntfs /dev/dm-1
+make_ext4 /dev/dm-2
+mount -t ntfs3 -o discard /dev/dm-1 /win
+mount -t ext4 /dev/dm-2 /lin
+show "A. Fresh thin volumes"
+initial=$(free_kib /lin)
+dd if=/dev/zero of=/win/a bs=1M count=128 2>/dev/null
+show "A. Added 128 MiB to NTFS"
+test "$(free_kib /lin)" = "$initial"
+dd if=/dev/zero of=/lin/b bs=1M count=64 2>/dev/null
+show "A. Added 64 MiB to ext4"
+rm /lin/b
+show "A. Deleted ext4 data before trim"
+fstrim -v /lin
+show "A. Trimmed ext4"
+rm /win/a
+fstrim -v /win
+show "A. Deleted NTFS data and trimmed"
+umount /win
+umount /lin
+/bin/e2fsck -nf /dev/dm-2
+dmsetup remove lin
+dmsetup remove win
+dmsetup remove pool
+losetup -d /dev/loop0
+losetup -d /dev/loop1
+rm /tmp/meta /tmp/data
+
+# B. Model exclusive ownership by fully unmounting between simulated OS sessions.
+# All NTFS I/O, even during the simulated Windows sessions, uses Linux ntfs3.
+start_linux() {
+    mount -t ntfs3 -o sparse /dev/loop0 /win
+    losetup /dev/loop1 /win/linux.img
+    mount -t ext4 -o discard /dev/loop1 /lin
+}
+stop_linux() {
+    umount /lin
+    /bin/e2fsck -nf /dev/loop1
+    losetup -d /dev/loop1
+    umount /win
+}
+reserve() {
+    # Recompute from scratch on this tiny image. This is not crash-atomic.
+    rm -f /lin/.reserved
+    sync
+    fstrim -v /lin
+    sync
+    outer=$(free_kib /win)
+    inner=$(free_kib /lin)
+    delta=$((inner - outer + 16384))
+    test "$outer" -gt 16384
+    echo "Requesting $delta KiB of unwritten ext4 extents"
+    if [ "$delta" -gt 0 ]; then fallocate -l $((delta * 1024)) /lin/.reserved; fi
+    show "B. Adjusted ext4 reservation"
+    # Allow small changes to metadata and journal allocation.
+    gap=$(( $(free_kib /win) - $(free_kib /lin) ))
+    test "$gap" -ge 15360 && test "$gap" -le 17408 || exit 1
+}
+truncate -s 256M /tmp/outer
+losetup /dev/loop0 /tmp/outer
+make_ntfs /dev/loop0
+mount -t ntfs3 -o sparse /dev/loop0 /win
+truncate -s 320M /win/linux.img
+make_ext4 /win/linux.img
+umount /win
+start_linux
+dd if=/dev/urandom of=/lin/keep bs=1M count=2 2>/dev/null
+sha256sum /lin/keep > /tmp/check
+reserve
+stop_linux
+
+mount -t ntfs3 /dev/loop0 /win
+dd if=/dev/urandom of=/win/keep bs=1M count=1 2>/dev/null
+sha256sum /win/keep >> /tmp/check
+dd if=/dev/zero of=/win/a bs=1M count=128 2>/dev/null
+umount /win
+start_linux
+show "B. After writing to NTFS with ext4 offline"
+test "$(free_kib /lin)" -gt "$(free_kib /win)"
+reserve
+limited=$(free_kib /lin)
+before=$(free_kib /win)
+dd if=/dev/zero of=/lin/b bs=1M count=64 2>/dev/null
+show "B. Added 64 MiB to ext4"
+test $((before - $(free_kib /win))) -ge 65000
+rm /lin/b
+fstrim -v /lin
+show "B. Removed 64 MiB and trimmed"
+test $((before - $(free_kib /win))) -lt 1024
+
+if dd if=/dev/zero of=/lin/filler bs=1M count=240 conv=fsync 2>/tmp/dd.log; then
+    echo "Unexpectedly wrote beyond the budget"
+    exit 1
+fi
+grep 'No space left on device' /tmp/dd.log
+show "B. ext4 filled"
+test "$(free_kib /lin)" -lt 1024
+test "$(free_kib /win)" -ge 15360
+sha256sum -c /tmp/check
+rm /lin/filler
+stop_linux
+
+mount -t ntfs3 /dev/loop0 /win
+rm /win/a
+umount /win
+start_linux
+show "B. After deleting on NTFS with ext4 offline"
+reserve
+test $(( $(free_kib /lin) - limited )) -ge 129000
+sha256sum -c /tmp/check
+stop_linux
+echo "Lab passed"

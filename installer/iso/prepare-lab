@@ -1,0 +1,77 @@
+# Trial images have no interactive account or remote access. They must reach
+# the display manager using the installed system's own kernel and modules.
+[ -d etc ] && [ ! -L etc ] && [ -d usr/lib/modules ]
+# A live ISO has no installation-time choice of hardware clock. Only apply
+# the explicit trial profile to new live roots. Never change the hardware RTC
+# or override a system imported from a stopped VM.
+if [ "$source" = sr0 ] && [ -f /local-rtc-zone ]; then
+    zone=$(cat /local-rtc-zone)
+    [ -f "usr/share/zoneinfo/$zone" ]
+    rm -f etc/localtime etc/adjtime
+    ln -s "../usr/share/zoneinfo/$zone" etc/localtime
+    printf '0.0 0 0.0\n0\nLOCAL\n' >etc/adjtime
+    echo "UNSPLIT-CLOCK LOCAL $zone"
+fi
+set -- usr/lib/modules/*
+[ "$#" = 1 ]
+release=${1##*/}
+echo "UNSPLIT-KERNEL $release"
+mkdir -p boot etc/systemd/system var/lib/unsplit dev proc sys run
+if [ ! -s "boot/vmlinuz-$release" ]; then
+    for k in "usr/lib/modules/$release/vmlinuz" /media/casper/vmlinuz /media/live/vmlinuz* /media/images/pxeboot/vmlinuz; do
+        if [ -s "$k" ]; then cp "$k" "boot/vmlinuz-$release"; break; fi
+    done
+fi
+[ -s "boot/vmlinuz-$release" ]
+if [ -s etc/crypttab ]; then
+    [ -f etc/crypttab ] && [ ! -L etc/crypttab ]
+    awk 'NF && $1 !~ /^#/ {exit 1}' etc/crypttab
+    : >etc/crypttab
+fi
+rm -f etc/machine-id var/lib/dbus/machine-id
+: >etc/machine-id
+echo 'unsplit-trial' >etc/hostname
+echo '127.0.1.1 unsplit-trial' >>etc/hosts
+printf 'UUID=%s / ext4 defaults 0 1\n' "$(/bin/blkid -s UUID -o value /dev/vda)" >etc/fstab
+# Keep the isolated qualification install offline and prevent live-session
+# autologin, installer launchers and remote logins.
+for unit in ssh.service sshd.service ssh.socket sshd.socket live-config.service livesys.service livesys-late.service casper.service ubiquity.service; do
+    ln -sf /dev/null "etc/systemd/system/$unit"
+done
+for cfg in etc/lightdm/lightdm.conf etc/lightdm/lightdm.conf.d/*.conf etc/gdm*/custom.conf etc/gdm*/daemon.conf etc/sddm.conf etc/sddm.conf.d/*.conf; do
+    [ -f "$cfg" ] || continue
+    /bin/sed -i -E '/^[[:space:]]*(autologin-user|AutomaticLogin|AutomaticLoginEnable|TimedLoginEnable|autologin-user-timeout)[[:space:]]*=/Id; /^\[Autologin\]/,/^\[/s/^User=.*/User=/' "$cfg"
+done
+if [ ! -e etc/systemd/system/display-manager.service ]; then
+    for dm in lightdm gdm3 gdm sddm; do
+        [ -f "usr/lib/systemd/system/$dm.service" ] || continue
+        ln -sf "/usr/lib/systemd/system/$dm.service" etc/systemd/system/display-manager.service
+        break
+    done
+fi
+if [ "$source" = sr0 ]; then readlink etc/systemd/system/display-manager.service; fi
+[ -f etc/fstab ] && [ ! -L etc/fstab ]
+phase=drivers
+mkdir -p boot/unsplit
+cp "boot/vmlinuz-$release" boot/unsplit/kernel
+printf '%s\n' "$release" >boot/unsplit/release
+# Resolve early dependencies for the physical machine, never the VM's virtio root.
+for mod in vmd nvme ntfs3 loop ext4 nls_utf8 nls_iso8859-1 ac battery hid_generic usbhid xhci_pci; do
+    /bin/modprobe --show-depends -d /target -S "$release" "$mod" >>/tmp/deps || echo "Unavailable $mod"
+done
+awk '$1=="insmod" && !seen[$2]++ {print $2}' /tmp/deps > /tmp/modules
+while read -r file; do
+    [ -f "$file" ]
+    name=${file##*/}
+    cp "$file" "boot/unsplit/$name"
+    echo "$name" >>boot/unsplit/load
+done </tmp/modules
+cat boot/unsplit/load
+# Re-label files created after copying an enforcing SELinux root. Only
+# execute vendor tooling inside the isolated deployment guest.
+if [ -f etc/selinux/targeted/contexts/files/file_contexts ]; then
+    phase=labels
+    [ -x usr/sbin/setfiles ]
+    chroot /target /usr/sbin/setfiles -F /etc/selinux/targeted/contexts/files/file_contexts \
+        /etc /var/lib/unsplit /boot
+fi

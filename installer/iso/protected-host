@@ -1,0 +1,88 @@
+# Supplied only in a signed unified kernel image. The partition, Linux root
+# and optional external key volume are bound at signing, never read from EFI
+# arguments or supplied by an untrusted operating system selection.
+[ "$$" = 1 ] && [ "$phase" = unlock ] || exit 1
+[ "$part" = "$(cat /bound-part)" ] && [ "$token" = "$(cat /bound-root)" ] || exit 1
+/bin/mount -n -t securityfs securityfs /sys/kernel/security
+grep -Eq '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown
+/bin/umount -n /sys/kernel/security
+physical=$win
+key_volume=$(cat /key-volume)
+if [ "$key_volume" != none ]; then
+    [ "$(field "$physical" TYPE)" = bitlocker ] || exit 1
+    while read -r mod; do insmod "$mod"; done </load-crypto
+    mkdir -p /dev/mapper /run/cryptsetup /run/key
+    find_key() {
+        key_device=
+        for candidate in /sys/class/block/sd*; do
+            [ -e "$candidate" ] || continue
+            device=/dev/${candidate##*/}
+            [ -b "$device" ] || continue
+            case "$(readlink -f "$candidate")" in "$parent"|"$parent"/*) continue ;; esac
+            [ "$(field "$device" TYPE || :)" = vfat ] || continue
+            [ "$(field "$device" UUID || :)" = "$key_volume" ] || continue
+            [ -z "$key_device" ] || exit 1
+            key_device=$device
+        done
+    }
+    read_external() {
+        case "$key_volume" in
+            recovery-*)
+                [ -f /protected-tpm ] && [ -f /mint-bitlocker ] && [ "$enroll" = yes ] || exit 1
+                /bin/recovery-prompt "${key_volume#recovery-}" || stop "Pairing canceled. Return to Windows."
+                return ;;
+        esac
+        tries=0
+        while :; do
+            sleep 1
+            find_key
+            [ -z "$key_device" ] || break
+            tries=$((tries+1))
+            if [ "$tries" -ge 8 ]; then stop "Connect the registered Windows startup key before starting Linux."; fi
+        done
+        /bin/blockdev --setro "$key_device"
+        [ "$(field "$key_device" UUID)" = "$key_volume" ] || exit 1
+        /bin/mount -n -t vfat -o ro,nodev,nosuid,noexec,umask=077,iocharset=iso8859-1 "$key_device" /run/key
+        set -- /run/key/*.[Bb][Ee][Kk]
+        [ "$#" = 1 ] && [ -f "$1" ] && [ -s "$1" ] && [ "$(stat -c %s "$1")" -le 65536 ] || exit 1
+        cp "$1" /run/secret/startup
+        /bin/umount -n /run/key
+    }
+    mkdir /run/secret
+    /bin/mount -n -t tmpfs -o size=1m,mode=0700,nosuid,nodev,noexec,noswap tmpfs /run/secret
+    if [ -f /protected-tpm ]; then
+        . /protected-tpm
+    else
+        read_external
+    fi
+fi
+
+open_host() {
+    [ "$key_volume" != none ] || return 0
+    [ ! -e /dev/mapper/unsplit-host ] || exit 1
+    set -- "$1" /run/secret/startup
+    if [ "$1" = ro ]; then
+        /bin/cryptsetup open --readonly --batch-mode --type bitlk --key-file "$2" "$physical" unsplit-host ||
+            stop "Windows stayed locked. Check the recovery key or startup device in Windows."
+    else
+        /bin/blockdev --setrw "$physical"
+        /bin/cryptsetup open --batch-mode --type bitlk --key-file "$2" "$physical" unsplit-host
+    fi
+    mapped=unsplit-host
+    if [ "$1" = rw ]; then
+        rm "$2"
+        /bin/umount -n /run/secret
+    fi
+    # devtmpfs has no udev to create /dev/mapper symlinks. Resolve the
+    # mapping by name and verify its underlying partition before using it.
+    win=
+    for dm in /sys/class/block/dm-*; do
+        [ -r "$dm/dm/name" ] || continue
+        [ "$(cat "$dm/dm/name")" = "$mapped" ] || continue
+        [ -z "$win" ] && [ -e "$dm/slaves/${physical##*/}" ] || exit 1
+        win=/dev/${dm##*/}
+    done
+    [ -n "$win" ] || stop "Cannot identify the unlocked volume."
+    [ -b "$win" ] && [ "$(field "$win" TYPE)" = ntfs ] || exit 1
+    case "$1:$(/bin/blockdev --getro "$win")" in ro:1|rw:0) ;; *) exit 1 ;; esac
+}

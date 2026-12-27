@@ -1,0 +1,33 @@
+# Qualification only. Sourced after checking target and media.
+if [ "$source" = vdb ]; then
+    . /import-root
+else
+echo 'UNSPLIT-DEVICES one blank virtio target and a read-only optical drive'
+phase=media
+/bin/mount -t iso9660 -o ro,nodev,nosuid,noexec /dev/sr0 /media
+layer() { mkdir -p "$2"; mount -t squashfs -o ro,nodev,nosuid,loop "$1" "$2"; }
+if [ -f /media/casper/filesystem.squashfs ]; then
+    layer /media/casper/filesystem.squashfs /base
+elif [ -f /media/live/filesystem.squashfs ]; then
+    layer /media/live/filesystem.squashfs /base
+elif [ -f /media/casper/minimal.standard.squashfs ]; then
+    layer /media/casper/minimal.squashfs /layers/minimal
+    layer /media/casper/minimal.standard.squashfs /layers/standard
+    layer /media/casper/minimal.standard.en.squashfs /layers/en
+    layer /media/casper/minimal.standard.live.squashfs /layers/live
+    /bin/mount -t overlay overlay -o ro,lowerdir=/layers/live:/layers/en:/layers/standard:/layers/minimal /base
+elif [ -f /media/LiveOS/squashfs.img ]; then
+    mkdir /layers/live
+    /bin/mount -t erofs -o ro,nodev,nosuid,loop /media/LiveOS/squashfs.img /layers/live
+    if [ -f /layers/live/LiveOS/rootfs.img ]; then
+        /bin/mount -t ext4 -o ro,noload,loop /layers/live/LiveOS/rootfs.img /base
+    else
+        /bin/mount --bind /layers/live /base
+    fi
+else
+    exit 1
+fi
+fi
+[ -f /base/usr/lib/systemd/systemd ]
+cat /base/usr/lib/os-release
+ls /base/usr/lib/modules/

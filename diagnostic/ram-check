@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Run the fixed file test from a trusted checkout as an ordinary user.
+set -euo pipefail
+[[ $# -eq 0 && $EUID -ne 0 ]] || exit 2
+cd -- "$(dirname -- "$0")"
+exec sudo /usr/bin/systemd-run --quiet --pipe --wait --collect \
+    -p DevicePolicy=closed -p 'DeviceAllow=block-loop rw' -p 'DeviceAllow=/dev/loop-control rw' \
+    -p 'DeviceAllow=/dev/fuse rw' \
+    -p ProtectSystem=strict -p ProtectHome=yes -p ReadWritePaths=/run -p PrivateNetwork=yes \
+    /usr/bin/unshare --mount --propagation private -- /usr/bin/python3 -IB - < ram_check.py

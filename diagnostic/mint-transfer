@@ -1,0 +1,25 @@
+# Embedded into the pinned initramfs-tools script before the second pivot.
+# At this point the session is live. Never drop to a shell or force shutdown.
+hold_mint() {
+    trap - EXIT
+    echo "Unsplit stopped during Mint startup. Storage still open. Keep power connected."
+    sync
+    while :; do sleep 60; done
+}
+
+transfer_mint() {
+    [ "$rootmnt" = /root ] && [ "$init" = /sbin/init ] || return 1
+    grep -q ' /root/dev devtmpfs ' /proc/mounts || return 1
+    [ -c /root/dev/console ] || return 1
+    run-init -n /root /sbin/init || return 1
+    mount -n -o move /run /root/run || return 1
+    grep -q ' /root/run/initramfs tmpfs ' /proc/mounts || return 1
+    grep -q ' /root/run/initramfs/outer ntfs3 rw,' /proc/mounts || return 1
+    [ -x /root/run/initramfs/shutdown ] || return 1
+}
+
+finish_mint() {
+    mount -n -o move /sys /root/sys || return 1
+    grep -q ' /root/sys/firmware/efi/efivars efivarfs ro,' /proc/mounts || return 1
+    mount -n -o move /proc /root/proc || return 1
+}

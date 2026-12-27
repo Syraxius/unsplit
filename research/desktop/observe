@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+grep -q '^UNSPLIT-DESK-LAB *$' /sys/block/sda/device/model
+exec >/dev/ttyS0 2>&1
+trap 'echo "FAIL desktop observer"; systemctl poweroff' EXIT
+id=$(id -u labuser)
+echo "OBSERVE $(uname -r)"
+for i in $(seq 120); do
+    if test -f "/run/user/$id/desktop-check" && pgrep -u "$id" -x gnome-shell >/dev/null &&
+        pgrep -u "$id" -x gnome-calculato >/dev/null; then
+        echo "Desktop applications present"
+        grep " / " /proc/mounts
+        digest=$(runuser -u labuser -- sha256sum /home/labuser/unsplit-sample | cut -d' ' -f1)
+        test -n "$digest"
+        test "$digest" = "$(runuser -u labuser -- cat "/run/user/$id/desktop-check")"
+        grep -q '^/dev/loop0 / ext4 rw,' /proc/mounts
+        session=$(runuser -u labuser -- cat "/run/user/$id/kit-check")
+        case "$session" in same|changed) echo "PASS scratch 32 MiB session=$session" ;; *) exit 1 ;; esac
+        echo "PASS GNOME Shell + Calculator ext4 $digest"
+        sync
+        sleep 5
+        trap - EXIT
+        systemctl poweroff
+        exit 0
+    fi
+    if test "$i" = 35 || test "$i" = 100; then
+        echo "Waiting for desktop"
+        systemctl is-active gdm.service || :
+        ps -eo user,comm | grep -E "labuser|gdm|Xorg" || :
+        journalctl -b -u gdm.service --no-pager | tail -12
+        journalctl -b "_UID=$id" --no-pager | tail -18
+    fi
+    sleep 1
+done
+echo 'FAIL desktop GNOME session'
+trap - EXIT
+systemctl --failed --no-pager
+systemctl poweroff

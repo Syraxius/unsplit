@@ -1,0 +1,43 @@
+name: Publish reviewed pre-release
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful Verify Unsplit run ID for this main commit
+        required: true
+        type: string
+      owner:
+        description: Reviewed owner hardware evidence comment ID
+        required: true
+        type: string
+      independent:
+        description: Reviewed independent PC evidence comment ID
+        required: true
+        type: string
+      lab:
+        description: Reviewed disposable lab evidence comment ID
+        required: true
+        type: string
+permissions: {}
+concurrency: publish-unsplit
+jobs:
+  promote:
+    if: github.repository == 'Syraxius/unsplit' && github.ref == 'refs/heads/main' && github.actor_id == '8336849'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+      issues: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate evidence and promote exactly the reviewed build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+          OWNER_RESULT: ${{ inputs.owner }}
+          INDEPENDENT_RESULT: ${{ inputs.independent }}
+          LAB_RESULT: ${{ inputs.lab }}
+        run: bash ci/promote.sh

@@ -1,0 +1,27 @@
+6.8.0-31-generic
+e2fsck 1.47.0 (5-Feb-2023)
+GUARD ntfs=713656 ext4=451568 emergency=65536 old=0 target=541491200
+PASS accidental reserve deletion and truncation refused
+/host/sentinel: OK
+/linux/sentinel: OK
+e2fsck 1.47.0 (5-Feb-2023)
+e2fsck 1.47.0 (5-Feb-2023)
+GUARD ntfs=581496 ext4=319388 emergency=65536 old=541491200 target=675794944
+PASS accidental reserve deletion and truncation refused
+dd: error writing '/linux/fill': No space left on device
+PASS exhaustion ntfs=261776 ext4=0 KiB
+/host/sentinel: OK
+/linux/sentinel: OK
+/host/sentinel: OK
+/linux/sentinel: OK
+e2fsck 1.47.0 (5-Feb-2023)
+e2fsck 1.47.0 (5-Feb-2023)
+GUARD ntfs=712084 ext4=449972 emergency=65536 old=675794944 target=542076928
+PASS accidental reserve deletion and truncation refused
+PASS handoff initial=450544 limited=319388 recovered=449972 KiB
+/host/sentinel: OK
+/linux/sentinel: OK
+e2fsck 1.47.0 (5-Feb-2023)
+PASS torn and incomplete emergency allocations refused
+Lab passed
+[    3.070670] reboot: Power down

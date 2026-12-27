@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="480" viewBox="0 0 1120 480" role="img" aria-labelledby="title desc">
+  <title id="title">Can you install a 100 GB Windows game?</title>
+  <desc id="desc">Separate partitions leave Windows with only 30 GB free while Linux has 200 GB free. In a unified pool the same 230 GB can fit the 100 GB game with 130 GB left.</desc>
+  <defs>
+    <g id="game">
+      <rect width="220" height="46" rx="10" fill="currentColor"/>
+      <g transform="translate(15 12)" fill="none" stroke="#0e2035" stroke-width="2.5" stroke-linecap="round">
+        <path d="M8 2h16c4 0 5 4 6 9l1 6c1 5-4 6-7 2l-3-4H11l-3 4c-3 4-8 3-7-2l1-6C3 6 4 2 8 2Z"/>
+        <path d="M7 9h6m-3-3v6m11-2h.1m4-3h.1"/>
+      </g>
+      <text x="57" y="30" fill="#0e2035" font-size="20">100 GB game</text>
+    </g>
+    <g id="bar">
+      <path d="M0 0H338V76H0Z" fill="#315787"/>
+      <path fill="#d4e8ff" d="M26 23h13v13H26zM42 23h13v13H42zM26 39h13v13H26zM42 39h13v13H42z"/>
+      <text x="72" y="46" font-size="23">Windows</text>
+    </g>
+    <g id="linux">
+      <path fill="#554c82" d="M0 12Q0 0 12 0H184V76H12Q0 76 0 64Z"/>
+      <path fill="none" stroke="#ded6ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m26 29 10 9-10 9m14 0h11"/>
+      <text x="65" y="46" font-size="23">Linux</text>
+    </g>
+  </defs>
+  <rect width="1120" height="480" rx="22" fill="#0e2035"/>
+  <g font-family="DejaVu Sans, sans-serif" font-weight="bold" fill="#f5f9ff">
+    <text x="46" y="53" font-size="31">Without Unsplit <tspan font-size="24" font-weight="normal" fill="#c1d5ea">(fragmented storage)</tspan></text>
+    <text x="1072" y="52" text-anchor="end" fill="#ffb298" font-size="24">Doesn’t fit</text>
+    <path stroke="#ffb298" stroke-width="4" stroke-linecap="round" d="m891 35 16 16m-16 0 16-16"/>
+    <g transform="translate(46 134)">
+      <use href="#linux"/>
+      <path fill="#c8d9eb" d="M184 0h414q12 0 12 12v52q0 12-12 12H184z"/>
+      <text x="397" y="46" text-anchor="middle" fill="#223b59" font-size="23">200 GB free</text>
+      <g transform="translate(624)">
+        <use href="#bar"/>
+        <g transform="translate(184 -62)" color="#ffb298"><use href="#game"/></g>
+        <path d="M184 0V-13M404 0V-13" fill="none" stroke="#ffb298" stroke-width="2" stroke-dasharray="3 3"/>
+        <path fill="#ffe1d6" d="M338 0h54q12 0 12 12v52q0 12-12 12h-54z"/>
+        <g text-anchor="middle" fill="#7b2c18" font-size="16"><text x="371" y="33">30 GB</text><text x="371" y="54">free</text></g>
+      </g>
+    </g>
+    <path stroke="#344b60" stroke-width="2" d="M46 237h1028"/>
+    <text x="46" y="293" font-size="31">With Unsplit <tspan font-size="24" font-weight="normal" fill="#c1d5ea">(unified storage)</tspan></text>
+    <text x="1072" y="292" text-anchor="end" fill="#54ebca" font-size="24">Fits</text>
+    <path stroke="#54ebca" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round" d="m977 282 7 7 14-15"/>
+    <g transform="translate(46 374)">
+      <use href="#linux"/>
+      <g transform="translate(184)"><use href="#bar"/></g>
+      <g transform="translate(808 -62)" color="#54ebca"><use href="#game"/></g>
+      <path stroke="#54ebca" fill="none" stroke-width="2" d="M808 0V-15M1028 0V-15" stroke-dasharray="3 3"/>
+      <path fill="#9af5dc" d="M522 0h494q12 0 12 12v52q0 12-12 12H522z"/>
+      <text x="775" y="46" text-anchor="middle" font-size="24" fill="#073930">230 GB free</text>
+    </g>
+  </g>
+</svg>

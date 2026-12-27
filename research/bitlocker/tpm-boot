@@ -1,0 +1,74 @@
+# Sourced only by the measured test initramfs, after its device checks.
+test "$$" = 1 && test "$0" = /init || exit 1
+test -c /dev/tpmrm0
+test -s /.extra/tpm2-pcr-signature.json
+test -s /.extra/tpm2-pcr-public-key.pem
+test -b "${disk}1"
+systemd-pcrextend --tpm2-device=/dev/tpmrm0 --bank=sha256 --pcr=11 enter-initrd
+umask 077
+mkdir /esp /run/secret
+mount -t tmpfs -o size=1m,mode=0700,nosuid,nodev,noexec tmpfs /run/secret
+blob=/esp/EFI/Unsplit/startup.cred
+unseal() {
+    # v255's default error also covers missing devices. Keep diagnostics in
+    # private tmpfs and check for the precise signature lookup refusal.
+    SYSTEMD_LOG_LEVEL=debug systemd-creds decrypt --name=unsplit-startup \
+        --tpm2-device=/dev/tpmrm0 --tpm2-signature=/.extra/tpm2-pcr-signature.json \
+        "$blob" - 2>/run/secret/error
+}
+check_refusal() {
+    grep -Fq "Couldn't find signature for this PCR bank, PCR index and public key." /run/secret/error
+}
+close_phase() {
+    systemd-pcrextend --tpm2-device=/dev/tpmrm0 --bank=sha256 --pcr=11 leave-initrd
+    if unseal >/dev/null; then
+        echo 'FAIL credential still available after early boot'
+        exit 1
+    fi
+    check_refusal
+    echo 'PASS late credential release refused'
+}
+if test -n "$token"; then
+    # The provisioner attaches a fresh Windows startup key on this boot only.
+    set -- /token/*.[Bb][Ee][Kk]
+    test $# = 1 && test -s "$1" || exit 1
+    mount -t vfat -o rw,nosuid,nodev,noexec "${disk}1" /esp
+    test -d /esp/EFI/Microsoft/Boot
+    mkdir /esp/EFI/Unsplit
+    systemd-creds encrypt --name=unsplit-startup --with-key=tpm2-with-public-key \
+        --tpm2-device=/dev/tpmrm0 --tpm2-pcrs=7+12+13 \
+        --tpm2-public-key=/.extra/tpm2-pcr-public-key.pem --tpm2-public-key-pcrs=11 \
+        - "$blob" <"$1"
+    unseal >/run/secret/key
+    cmp -s /run/secret/key "$1"
+    rm /run/secret/key
+    close_phase
+    umount /token
+    umount /esp
+    umount /run/secret
+    echo 'PASS TPM enrollment round trip'
+    trap - EXIT
+    poweroff -f
+    exit 0
+fi
+
+echo 'PASS external key drive absent'
+mount -t vfat -o ro,nosuid,nodev,noexec "${disk}1" /esp
+test -s "$blob"
+if ! unseal >/run/secret/key; then
+    test ! -s /run/secret/key
+    test ! -e /dev/dm-0
+    check_refusal
+    umount /esp
+    umount /run/secret
+    echo 'REFUSE no matching PCR signature, Windows volume not opened'
+    trap - EXIT
+    poweroff -f
+    exit 0
+fi
+test -s /run/secret/key
+echo 'PASS TPM credential released'
+close_phase
+umount /esp
+set -- /run/secret/key
+umask 022

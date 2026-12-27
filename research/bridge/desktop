@@ -1,0 +1,150 @@
+# Sourced from the signed encrypted fixture after read-only NTFS validation.
+test "$$" = 1 && test -b /dev/dm-0 && test "$disk" = /dev/sda
+test ! -e "$img.partial" && test ! -L "$img.partial"
+test ! -e "$img.packing" && test ! -L "$img.packing"
+test "$(free_kib /host)" -gt 2097152
+import=0
+if test -b /dev/vda; then
+    test ! -e "$img"
+    test "$(cat /sys/block/vda/ro)" = 1
+    test "$(cat /sys/block/vda/serial)" = BRIDGE0
+    test "$(free_kib /host)" -gt 29360128
+    import=1
+    if test "$slot" = xa; then
+        test "$(cat /sys/block/vda/size)" = 50331648
+        test ! -b /dev/vdb
+        /bin/e2fsck -fn /dev/vda
+        mount -t ext4 -o ro,noload,nodev,nosuid,noexec /dev/vda /source
+        test "$(cat /source/lab-origin)" = UNSPLIT-SYNTHETIC-MINT
+        grep -qx 'RELEASE=22.3' /source/etc/linuxmint/info
+    else
+        test "$(cat /sys/block/vdb/ro)" = 1
+        test "$(cat /sys/block/vdc/ro)" = 1
+        mount -t squashfs -o ro /dev/vda /base
+        mount -t squashfs -o ro /dev/vdb /extra
+        mount -t overlay overlay -o lowerdir=/extra:/base /merged
+        grep -qx 'VERSION_ID="24.04"' /merged/etc/os-release
+    fi
+else
+    test -f "$img"
+    test "$(stat -c %h:%s "$img")" = 1:85899345920
+fi
+umount /host
+mount -t ntfs3 -o sparse,nosuid,nodev,noexec /dev/dm-0 /host
+if test "$import" = 1; then
+    img="$img.partial"
+    truncate -s 85899345920 "$img"
+    /bin/mke2fs -q -t ext4 -F -m 0 -b 4096 -i 65536 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$img"
+fi
+losetup /dev/loop0 "$img"
+/bin/e2fsck -fn /dev/loop0
+mount -t ext4 /dev/loop0 /linux
+if test "$import" = 1; then
+    echo "Importing $slot"
+    if test "$slot" = xa; then
+        rsync -aHAXSx --numeric-ids /source/ /linux/
+        sync
+        rsync -aHAXSxnic --delete --numeric-ids /source/ /linux/ >/tmp/differences
+        test ! -s /tmp/differences
+        umount /source
+        echo 'PASS offline Mint copy and checksum comparison'
+        mkdir -p /linux/etc/lightdm/lightdm.conf.d
+        printf '[Seat:*]\nautologin-user=labuser\nautologin-user-timeout=0\nuser-session=cinnamon\n' >/linux/etc/lightdm/lightdm.conf.d/99-lab.conf
+        display=lightdm
+    else
+        /bin/cp -a /merged/. /linux/
+        tar -xf /dev/vdc -C /linux
+        mkdir -p /linux/etc/gdm3
+        printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=labuser\nWaylandEnable=false\n' >/linux/etc/gdm3/custom.conf
+        display=gdm
+    fi
+    cp /id /linux/slot
+    chmod 644 /linux/slot
+    # No live medium or desktop TPM provisioning in this Windows-owned TPM fixture.
+    for service in casper-md5check systemd-tpm2-setup systemd-tpm2-setup-early; do
+        ln -sf /dev/null "/linux/etc/systemd/system/$service.service"
+    done
+    for d in dev proc sys; do mount --bind "/$d" "/linux/$d"; done
+    chroot /linux /bin/sh -ec '
+        test "$(/usr/bin/stat -c %a /slot)" = 644
+        export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+        if [ "$(cat /slot)" = xb ]; then useradd -m -s /bin/bash labuser; fi
+        for k in 6.8.0-31-generic 6.8.0-31-lowlatency; do depmod "$k"; done
+        test -x /usr/bin/gnome-calculator
+    '
+    for d in dev proc sys; do umount "/linux/$d"; done
+    echo "unsplit-$slot" >/linux/etc/hostname
+    echo "127.0.1.1 unsplit-$slot" >>/linux/etc/hosts
+    echo '/dev/loop0 / ext4 defaults 0 0' >/linux/etc/fstab
+    mkdir -p /linux/etc/xdg/autostart /linux/etc/systemd/system/multi-user.target.wants /linux/etc/initramfs-tools/conf.d
+    test ! -e /linux/etc/xdg/autostart/unsplit.desktop
+    echo 'RESUME=none' >/linux/etc/initramfs-tools/conf.d/resume
+    ln -sf /usr/lib/systemd/system/graphical.target /linux/etc/systemd/system/default.target
+    ln -sf "/usr/lib/systemd/system/$display.service" /linux/etc/systemd/system/display-manager.service
+    cp /observe /linux/usr/local/sbin/observe
+    cp /login.py /linux/usr/local/bin/unsplit-login
+    cp /qualify.py /linux/usr/local/bin/unsplit-qualify.py
+    chmod 644 /linux/usr/local/bin/unsplit-qualify.py
+    cat >/linux/etc/xdg/autostart/unsplit.desktop <<'UNIT'
+[Desktop Entry]
+Name=Unsplit session verification
+Type=Application
+Exec=/usr/local/bin/unsplit-login
+UNIT
+    cat >/linux/etc/systemd/system/observe.service <<'UNIT'
+[Unit]
+Description=Check the disposable lab session
+After=systemd-user-sessions.service
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/observe
+StandardOutput=journal+console
+StandardError=journal+console
+[Install]
+WantedBy=multi-user.target
+UNIT
+    ln -s ../observe.service /linux/etc/systemd/system/multi-user.target.wants/observe.service
+    sync
+    umount /linux
+    /bin/e2fsck -fn /dev/loop0
+    losetup -d /dev/loop0
+    # Scattered 4 KiB desktop writes can leave NTFS with too many data
+    # runs for Windows to open the sparse file (error 665). Coalesce once,
+    # before publication, retaining the staging file until every byte agrees.
+    final=${img%.partial}
+    echo 'Packing desktop image in 1 MiB units'
+    initial_blocks=$(stat -c %b "$img")
+    truncate -s 85899345920 "$final.packing"
+    /bin/dd if="$img" of="$final.packing" bs=1M iflag=fullblock conv=notrunc,sparse,fsync
+    test "$(stat -c %h:%s "$final.packing")" = 1:85899345920
+    /bin/cmp "$img" "$final.packing"
+    packed_blocks=$(stat -c %b "$final.packing")
+    test "$packed_blocks" -gt 0 && test "$packed_blocks" -lt 167772160 || exit 1
+    echo "PACK sectors=$initial_blocks,$packed_blocks"
+    mv "$final.packing" "$final"
+    sync
+    rm "$img"
+    echo 'PASS packed image byte comparison'
+    sync
+    umount /host
+    cryptsetup close win
+    test ! -e /dev/dm-0
+    echo "PASS installed $slot"
+    trap - EXIT
+    poweroff -f
+    exit 0
+fi
+test "$(cat /linux/slot)" = "$slot"
+. /guard
+trim_min=8388608
+guard_space || exit 1
+mount -t tmpfs tmpfs /linux/run
+dir=/linux/run/initramfs
+mkdir -p "$dir"
+mount -t tmpfs tmpfs "$dir"
+for d in outer sys proc dev oldroot tmp run; do mkdir "$dir/$d"; done
+cp -a /bin /lib /lib64 /shutdown /id /capacity "$dir/"
+mount -o move /host "$dir/outer"
+for d in dev proc sys; do mount -o move "/$d" "/linux/$d"; done
+export PATH=/usr/sbin:/usr/bin:/bin:/sbin
+exec switch_root /linux /sbin/init

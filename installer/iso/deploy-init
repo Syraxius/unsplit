@@ -1,0 +1,73 @@
+#!/bin/busybox sh
+# Runs as PID 1 in a disposable VM. Never run in the host namespace.
+set -eu
+export PATH=/bin LC_ALL=C
+[ "$$" = 1 ] || exit 1
+/bin/busybox --install -s /bin 2>/dev/null || :
+set -o pipefail
+phase=environment
+fail() { trap - EXIT; echo "UNSPLIT-FAIL $phase"; sync; poweroff -f; }
+trap fail EXIT
+/bin/mount -t proc proc /proc
+/bin/mount -t sysfs sysfs /sys
+/bin/mount -t devtmpfs devtmpfs /dev
+[ "$(cat /sys/class/dmi/id/product_name)" = UnsplitInstallerVM ]
+grep -qw 'unsplit.deploy=1' /proc/cmdline
+while read -r file; do insmod "$file"; done </load
+source=sr0
+if grep -qw 'unsplit.import=1' /proc/cmdline; then source=vdb; fi
+i=0
+until [ -b /dev/vda ] && [ -b "/dev/$source" ]; do
+    i=$((i+1)); [ "$i" -lt 20 ]; sleep 1
+done
+# Refuse an unexpected disk, partition, physical controller or writable CD.
+phase=devices
+[ "$(cat /sys/block/vda/serial)" = UNSPLIT-NEW ]
+[ "$(cat "/sys/block/$source/ro")" = 1 ]
+native=0
+if grep -qw 'unsplit.native=1' /proc/cmdline; then
+    [ "$source" = vdb ] && [ -f /prepare-native ] || exit 1
+    native=1
+    # The last 192 MiB carry opaque kernel and initrd bytes to the launcher.
+    sectors=$(cat /sys/block/vda/size)
+    capacity=$((sectors*512-201326592))
+    [ "$capacity" -ge 17179869184 ] && [ "$capacity" -le 137438953472 ] && [ $((capacity%1073741824)) = 0 ] || exit 1
+else
+    [ -f /prepare-lab ] && [ ! -f /prepare-native ] || exit 1
+    [ "$(cat /sys/block/vda/size)" = 41943040 ]
+fi
+for dev in /sys/block/*; do
+    case "${dev##*/}" in loop*|ram*|"$source"|vda) ;; *) echo "unexpected $dev"; exit 1;; esac
+done
+! test -b /dev/vda1 || exit 1
+if /bin/blkid -p /dev/vda; then exit 1; else [ "$?" = 2 ]; fi
+if [ "$native" = 1 ]; then
+    . /discover-root
+else
+    . /discover-lab
+fi
+[ -f /base/usr/lib/systemd/systemd ]
+phase=install
+if [ "$native" = 1 ]; then
+    /bin/mke2fs -t ext4 -F -q -m 1 -b 4096 -L UNSPLIT-OS -E nodiscard,lazy_itable_init=1 /dev/vda "$((capacity/4096))"
+else
+    /bin/mke2fs -t ext4 -F -q -m 1 -L UNSPLIT-ISO -E nodiscard,lazy_itable_init=1 /dev/vda
+fi
+/bin/mount -t ext4 -o noatime /dev/vda /target
+/bin/cp --reflink=never -a /base/. /target/
+chmod 755 /target
+phase=prepare
+cd /target
+if [ "$native" = 1 ]; then
+    . /prepare-native
+else
+    . /prepare-lab
+fi
+cd /
+phase=close
+sync
+/bin/umount /target
+/bin/e2fsck -fn /dev/vda
+echo "UNSPLIT-CLOSED $(/bin/blkid -s UUID -o value /dev/vda)"
+trap - EXIT
+poweroff -f

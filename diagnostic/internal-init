@@ -1,0 +1,258 @@
+#!/bin/busybox sh
+# Trial 09. The immutable profile, not the kernel command line, selects the image.
+export PATH=/bin LC_ALL=C HOME=/tmp
+/bin/busybox --install -s /bin 2>/dev/null
+set -eu
+set -o pipefail
+umask 077
+. /profile
+disk=/dev/nvme0n1
+win=$disk'p3'
+mint=$disk'p5'
+dir=/run/initramfs
+host=$dir/outer
+dest="$host/Unsplit-$token"
+img="$dest/mint.ext4"
+loop=
+delay=90
+phase=start
+step() { phase="$*"; echo "UNSPLIT 09    $phase"; }
+stop() { echo "  $*"; exit 1; }
+mounted() { grep -qs " $1 " /proc/self/mounts; }
+cleanup() {
+    trap - EXIT
+    set +e
+    echo "STOP 09    $phase"
+    echo "Keep power connected. Waiting for storage cleanup."
+    /bin/sync
+    if [ -n "${guard:-}" ] && mounted "$guard"; then /bin/umount -n "$guard"; fi
+    if mounted /newroot/etc/fstab; then /bin/umount -n /newroot/etc/fstab; fi
+    if mounted /newroot; then /bin/umount -n /newroot; fi
+    if mounted /src; then /bin/umount -n /src; fi
+    if [ -n "$loop" ]; then /bin/losetup -d "$loop"; fi
+    /bin/sync
+    if mounted "$host"; then /bin/umount -n "$host" || echo "NTFS detach failed. Inspect offline."; fi
+    echo "Photograph this message. After power-off use Windows Boot Manager."
+    sleep "$delay"
+    poweroff -f
+    while :; do sleep 60; done
+}
+trap cleanup EXIT
+/bin/mount -n -t devtmpfs devtmpfs /dev
+/bin/mount -n -t proc proc /proc
+/bin/mount -n -t sysfs sysfs /sys
+/bin/mount -n -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
+if [ -f /secure-mint ]; then . /secure-mint; fi
+mkdir "$dir"
+/bin/mount -n -t tmpfs -o mode=700,size=96M tmpfs "$dir"
+for d in outer sys proc dev oldroot tmp run; do mkdir "$dir/$d"; done
+cp -a /bin /lib /lib64 /shutdown /profile "$dir/"
+if [ -f /secure-mint ]; then : >"$dir/secure-mint"; fi
+[ "$reuse_only" = 1 ] && [ "$(uname -r)" = "$release" ] && [ -d /sys/firmware/efi ] || stop "Invalid kernel or profile."
+if [ "$lab" = 1 ]; then
+    model=UnsplitLab08
+    delay=1
+    cap=268435456
+    reserve=134217728
+else
+    model="ROG Zephyrus M16 GU604VI"
+    cap=137438953472
+    # Leave 40 GiB even after full allocation, with 2 GiB for overhead.
+    reserve=45097156608
+fi
+[ "$(cat /sys/class/dmi/id/product_name)" = "$model" ] || stop "Wrong machine."
+step "Checking the paired disk, partitions and AC power"
+while read -r mod; do insmod "$mod"; done </load
+i=0
+until [ -b "$win" ]; do
+    i=$((i+1))
+    [ "$i" -lt 35 ] || stop "Missing disk."
+    sleep 1
+done
+sleep 1
+set -- /sys/class/block/nvme*
+field() { /bin/blkid -p -s "$2" -o value "$1" | tr A-Z a-z; }
+reclaimed=0
+if [ "$#" = 7 ] && [ -f /reclaimed ]; then
+    . /reclaimed
+else
+[ ! -f /secure-mint ] || stop "The signed installation requires the paired six-partition layout."
+[ "$#" = 8 ] || stop "Expected one NVMe and seven partitions."
+for i in 1 2 3 4 5 6 7; do
+    /bin/blockdev --setro "$disk"p"$i"
+    [ "$(/bin/blockdev --getro "$disk"p"$i")" = 1 ] || stop "Read-only protection failed."
+done
+{
+    echo "$pair"
+    cat /sys/class/block/nvme0n1/size
+    field "$disk" PTUUID
+    for i in 1 2 3 4 5 6 7; do
+        cat /sys/class/block/nvme0n1p"$i"/start /sys/class/block/nvme0n1p"$i"/size
+        field "$disk"p"$i" PART_ENTRY_UUID
+        field "$disk"p"$i" PART_ENTRY_TYPE
+    done
+    field "$win" UUID
+    field "$mint" UUID
+} >/tmp/layout
+[ "$(/bin/sha256sum /tmp/layout | cut -d' ' -f1)" = "$layout" ] || stop "Disk or partition mismatch."
+[ "$(field "$win" TYPE)" = ntfs ] && [ "$(field "$mint" TYPE)" = ext4 ] || stop "Unexpected filesystem."
+fi
+on_ac() {
+    if [ "$lab" = 1 ]; then return 0; fi
+    for supply in /sys/class/power_supply/*; do
+        if [ "$(cat "$supply/type")" = Mains ] && [ "$(cat "$supply/online")" = 1 ]; then return 0; fi
+    done
+    stop "Connect AC power."
+}
+on_ac
+step "Checking Windows and the completed Mint image read-only"
+if [ -f /secure-mint ]; then check_secure_pair; fi
+if [ -f /mint-bitlocker ]; then
+    . /mint-bitlocker
+    mint_unlock
+fi
+/bin/ntfs-3g.probe --readonly "$win" || stop "NTFS read probe failed."
+/bin/ntfsinfo -m "$win" >/tmp/volume
+grep -Eq 'Volume Flags:[[:space:]]+0x0000[[:space:]]*$' /tmp/volume || stop "Unexpected NTFS flags."
+printf '%s\n' "$token" >/tmp/complete
+check_files() {
+    /bin/trial-hibernation "$host" || stop "Windows hibernation check blocked startup."
+    if [ "$lab" = 0 ]; then
+        [ -d "$host/Windows/System32" ] && [ -d "$host/Users" ] || stop "Windows not found."
+    fi
+    [ -d "$dest" ] && [ ! -L "$dest" ] && [ -f "$dest/complete" ] && [ ! -L "$dest/complete" ] &&
+        /bin/cmp -s /tmp/complete "$dest/complete" || stop "Missing or incomplete trial."
+    [ ! -e "$dest/active09" ] && [ ! -L "$dest/active09" ] || stop "Previous session did not close cleanly."
+    if [ -f /secure-mint ]; then check_mint_request; fi
+    [ -f "$img" ] && [ ! -L "$img" ] && [ "$(stat -c %h "$img")" = 1 ] || stop "Invalid image."
+    free=$(/bin/df -B1 --output=avail "$host" | tail -1)
+    if [ -f /capacity ]; then
+        . /capacity
+        capacity_check
+        return
+    fi
+    [ "$(stat -c %s "$img")" = "$cap" ] || stop "Invalid image."
+    alloc=$(($(stat -c %b "$img")*512))
+    [ "$alloc" -gt 0 ] && [ "$alloc" -le "$cap" ] || stop "Invalid allocation."
+    need=$((reserve+cap-alloc-free))
+    [ "$need" -le 0 ] || stop "Free another $(((need+1048575)/1048576)) MiB in Windows."
+}
+check_uuid() {
+    [ "$(field "$loop" TYPE)" = ext4 ] &&
+        [ "$(field "$loop" UUID | /bin/sha256sum | cut -d' ' -f1)" = "$image_uuid_hash" ] || stop "Wrong image identity."
+}
+/bin/mount -n --no-canonicalize -t ntfs3 -o ro,noexec,nosuid,nodev,noatime "$win" "$host"
+if [ "$reclaimed" = 0 ] && [ -f /migrate ] && [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+    . /migrate
+fi
+check_files
+loop=$(/bin/losetup -r -f --show "$img")
+check_uuid
+step "Staging migration checks in RAM"
+checks=/run/unsplit-check
+mkdir -m 700 "$checks"
+cp /check.pyz "$checks/"
+evidence="$dest/evidence.json"
+if [ -f /migrate ]; then
+    trees="$dest/trees.json"
+    [ -f "$trees" ] && [ ! -L "$trees" ] && [ "$(stat -c %h "$trees")" = 1 ] &&
+        [ "$(stat -c %s "$trees")" -le 65536 ] || stop "Missing migration report."
+    cp "$trees" "$checks/trees.json"
+elif [ -e "$evidence" ] || [ -L "$evidence" ]; then
+    [ -f "$evidence" ] && [ ! -L "$evidence" ] && [ "$(stat -c %h "$evidence")" = 1 ] &&
+        [ "$(stat -c %s "$evidence")" -le 65536 ] || stop "Invalid migration evidence file."
+    cp "$evidence" "$checks/evidence.json"
+else
+    # Older verified trial copies predate offline evidence collection.
+    : >"$checks/legacy"
+fi
+/bin/dumpe2fs -h "$loop" >/tmp/super 2>/dev/null
+grep -Eq '^Filesystem state:[[:space:]]+clean$' /tmp/super || stop "Unclean ext4."
+if grep -qw needs_recovery /tmp/super; then stop "Journal recovery required."; fi
+/bin/e2fsck -fn "$loop" || stop "Offline ext4 check failed."
+/bin/mount -n -t ext4 -o ro,noload,noatime,nodev,nosuid "$loop" /newroot
+[ "$(stat -c '%a:%u:%g' /newroot)" = 755:0:0 ] || stop "Invalid root permissions."
+for d in run dev proc sys etc boot usr; do
+    [ -d "/newroot/$d" ] && [ ! -L "/newroot/$d" ] || stop "Invalid Mint directory."
+done
+[ -f /newroot/etc/fstab ] && [ ! -L /newroot/etc/fstab ] && [ ! -s /newroot/etc/crypttab ] ||
+    stop "Check Mint filesystem configuration."
+[ -x /newroot/usr/lib/systemd/systemd ] && [ -d "/newroot/usr/lib/modules/$release" ] ||
+    stop "Mint init or kernel modules are missing."
+[ "$(/bin/sha256sum "/newroot/boot/vmlinuz-$release" | cut -d' ' -f1)" = "$(cat /kernel.sha256)" ] ||
+    stop "Pinned kernel changed."
+# Follow the migrated installation, including timezone changes since the copy.
+native=
+if [ -f /mint-start ]; then . /mint-start; fi
+if [ -f /secure-mint ]; then
+    [ "$native" = /mint-stage ] || stop "Mint startup files changed. Return to Windows."
+    /bin/trial-clock /newroot --native || stop "Check Mint init and clock settings."
+    if [ -f /session-nvidia ]; then
+        [ -f /mint-build ] || stop "Missing signed session binding."
+        : >"$dir/mint-console"
+        . /session-nvidia
+        gpu_prepare
+    fi
+    clock_initialized=1
+fi
+if [ "${clock_initialized:-0}" != 1 ]; then
+    /bin/trial-clock /newroot || stop "Cannot initialize time from migrated Mint. No writes."
+fi
+/bin/umount -n /newroot
+/bin/losetup -d "$loop"
+loop=
+/bin/umount -n "$host"
+on_ac
+step "Opening the existing copy for persistent writes. Keep AC connected."
+if [ -f /mint-bitlocker ]; then
+    mint_reopen
+else
+    /bin/blockdev --setrw "$win"
+fi
+/bin/ntfs-3g.probe --readwrite "$win" || stop "Windows is unsafe for writing."
+/bin/mount -n --no-canonicalize -t ntfs3 -o rw,sparse,noexec,nosuid,nodev,noatime "$win" "$host"
+grep -q "^$win $host ntfs3 rw," /proc/self/mounts
+check_files
+loop=$(/bin/losetup -f --show "$img")
+check_uuid
+[ "$(/bin/blockdev --getro "$loop")" = 0 ]
+echo "$loop" >"$dir/device"
+(set -C; cat /tmp/complete >"$dest/active09")
+/bin/sync -f "$host"
+if [ -f /secure-mint ]; then consume_mint_request; fi
+if [ -f /capacity ]; then capacity_extend; fi
+/bin/mount -n -t ext4 -o rw,noatime,nodiscard,errors=remount-ro "$loop" /newroot
+if [ -f /capacity ]; then capacity_guard; fi
+if [ -f /session-nvidia ]; then gpu_attach; fi
+# Shadow the old UUIDs without editing fstab in either installed root.
+echo "$loop / ext4 defaults,nodiscard,errors=remount-ro 0 0" >"$dir/fstab"
+chmod 644 "$dir/fstab"
+/bin/mount -n --bind "$dir/fstab" /newroot/etc/fstab
+/bin/mount -n -o remount,bind,ro /newroot/etc/fstab
+umask 022
+mkdir -p /run/systemd/system/timers.target.wants
+if [ -f /gpu-ready ]; then
+    mkdir -p /run/systemd/system/gpu-manager.service.d
+    cp /gpu-ready /run/unsplit-gpu-ready
+    printf '%s\n' '[Unit]' 'After=systemd-udev-trigger.service' '[Service]' \
+        'ExecStartPre=-/usr/bin/timeout 12 /bin/sh /run/unsplit-gpu-ready' \
+        >/run/systemd/system/gpu-manager.service.d/90-unsplit-ready.conf
+elif [ -f /gpu-wait.conf ]; then
+    mkdir -p /run/systemd/system/lightdm.service.d
+    cp /gpu-wait.conf /run/systemd/system/lightdm.service.d/90-unsplit-gpu-wait.conf
+fi
+cp /unsplit-check.timer /unsplit-check.service /run/systemd/system/
+ln -s ../unsplit-check.timer /run/systemd/system/timers.target.wants/unsplit-check.timer
+echo "Unsplit 09 - persistent Mint image on NTFS. Shut down normally." >/run/unsplit-trial
+step "Starting persistent Mint"
+if [ -n "$native" ]; then
+    handoff=$native
+    /bin/mount -n --move /newroot "$native/root"
+    for d in run sys dev proc; do /bin/mount -n --move "/$d" "$native/$d"; done
+    unset LC_ALL
+    exec /bin/busybox switch_root "$native" /init
+fi
+for d in run sys dev proc; do /bin/mount -n --move "/$d" "/newroot/$d"; done
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/
+unset LC_ALL
+exec /bin/busybox switch_root /newroot /sbin/init

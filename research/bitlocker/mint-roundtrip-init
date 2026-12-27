@@ -1,0 +1,67 @@
+# Lab-only continuation of internal-init after the NTFS probes. The test
+# disk contains a tiny ext4 fixture instead of an installed desktop.
+[ "$(cat /sys/class/dmi/id/product_name)" = UnsplitFixture ] || exit 1
+[ "$(/bin/blockdev --getsize64 "$physical")" = 534773760 ] || exit 1
+[ "$(tr -d ' ' </sys/class/nvme/nvme0/serial)" = UOS-LAB ] || exit 1
+/bin/mount -n --no-canonicalize -t ntfs3 -o ro,noexec,nosuid,nodev,noatime "$win" "$host"
+grep -q "^$win $host ntfs3 ro," /proc/mounts
+[ "$(cat "$host/UNSPLIT-DISPOSABLE.txt")" = "$new_uuid" ] || exit 1
+/bin/trial-hibernation "$host"
+phase=fixture
+verify=$img
+if [ ! -e "$dest" ]; then
+    [ "$enroll" = yes ] || exit 1
+    verify=$host/test.ext4
+else
+    [ ! -e "$dest/active09" ] && [ ! -e "$dest/mint-request" ] || exit 1
+    /bin/cmp -s /tmp/complete "$dest/complete"
+fi
+[ "$(field "$verify" UUID)" = "$new_uuid" ] && [ "$(stat -c %s "$verify")" = 100663296 ] || exit 1
+/bin/e2fsck -fn "$verify"
+# Exercise the request checker with a synthetic Windows ticket in RAM.
+original=$dest
+dest=/tmp/windows
+mkdir "$dest"
+if [ ! -e "$original" ]; then
+    echo "$new_uuid" >"$dest/closed"
+else
+    cp "$original/closed" "$dest/closed"
+    grep -q "^mint-checked Mint-2 $new_uuid $(cat /mint-build) " "$dest/closed"
+fi
+prior=$(/bin/sha256sum "$dest/closed" | cut -d' ' -f1)
+printf 'Mint-2 %s %s %s %s\n' "$new_uuid" "$(cat /mint-build)" \
+    "$(tr -d - </proc/sys/kernel/random/uuid)" "$prior" >"$dest/mint-request"
+if [ "$(cat /sys/class/dmi/id/product_serial)" = bad-request ]; then echo changed >>"$dest/closed"; fi
+check_mint_request
+dest=$original
+/bin/umount -n "$host"
+mint_reopen
+[ ! -e /run/secret/startup ] && [ ! -e /run/secret/sealed ] || exit 1
+/bin/ntfs-3g.probe --readwrite "$win"
+/bin/mount -n --no-canonicalize -t ntfs3 -o rw,sparse,noexec,nosuid,nodev,noatime "$win" "$host"
+grep -q "^$win $host ntfs3 rw," /proc/mounts
+if [ "$enroll" = yes ]; then
+    mkdir "$dest"
+    mv "$verify" "$img"
+    cp /tmp/complete "$dest/complete"
+    cp /tmp/windows/closed "$dest/closed"
+fi
+cp /tmp/windows/mint-request "$dest/mint-request"
+check_mint_request
+loop=$(/bin/losetup -f --show "$img")
+echo "$loop" >"$dir/device"
+(set -C; cat /tmp/complete >"$dest/active09")
+consume_mint_request
+/bin/mount -n -t ext4 -o rw,noexec,nodev,nosuid "$loop" "$dir/oldroot"
+[ "$(cat "$dir/oldroot/test-id")" = "$new_uuid" ] || exit 1
+if [ "$enroll" = yes ]; then
+    echo "$new_uuid" >"$dir/oldroot/first"
+else
+    [ "$(cat "$dir/oldroot/first")" = "$new_uuid" ] || exit 1
+    echo "$new_uuid" >"$dir/oldroot/second"
+    echo "$new_uuid" >"$host/linux-return.txt"
+fi
+echo "PASS Mint mapped read/write enroll=$enroll"
+echo "EXPECTED-CLOSE $(/bin/sha256sum "$dir/mint-request" | cut -d' ' -f1)"
+for d in dev sys proc; do /bin/mount -n --move "/$d" "$dir/$d"; done
+exec /bin/busybox switch_root "$dir" /shutdown poweroff

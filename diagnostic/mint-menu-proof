@@ -1,0 +1,68 @@
+#!/bin/busybox sh
+# No firmware variable writes. At final shutdown, update two existing fixed
+# length files only after the data volume has closed and passed its probe.
+set -eu
+set -o pipefail
+export PATH=/bin LC_ALL=C
+esp=/dev/nvme0n1p1
+point=/menu-state
+build=$(cat /mint-build)
+echo "$build" | grep -Eq '^[a-f0-9]{32}$'
+state=$point/EFI/Unsplit-State-$build
+[ "$(/bin/blkid -p -s PART_ENTRY_UUID -o value "$esp" | tr A-Z a-z)" = "$(cat /bound-esp)" ]
+[ "$(/bin/blockdev --getro "$esp")" = 1 ]
+[ "$(/bin/blkid -p -s TYPE -o value "$esp")" = vfat ]
+if grep -q "^$esp " /proc/mounts; then exit 1; fi
+mkdir "$point"
+close_esp() {
+    if grep -q " $point " /proc/mounts; then
+        /bin/sync -f "$point" || return 1
+        /bin/umount -n "$point" || return 1
+    fi
+    /bin/blockdev --setro "$esp" && [ "$(/bin/blockdev --getro "$esp")" = 1 ]
+}
+cleanup() {
+    trap - EXIT
+    until close_esp; do echo "Waiting for the EFI partition. Keep power connected."; sleep 5; done
+    exit 1
+}
+trap cleanup EXIT
+mount_state() {
+    /bin/mount -n --no-canonicalize -t vfat -o "$1,noexec,nosuid,nodev,noatime,iocharset=iso8859-1" "$esp" "$point"
+    grep -q "^$esp $point vfat $1," /proc/mounts
+    [ -f "$state/closed.dat" ]
+    [ "$(stat -c %s "$state/closed.dat")" = 65 ]
+    [ -f "$state/last.env" ]
+    [ "$(stat -c %s "$state/last.env")" = 1024 ]
+}
+verify_previous() {
+    /bin/cmp -s "$1" "$state/closed.dat"
+    grep -Fxq 'us_last=waiting' "$state/last.env"
+}
+[ "$(stat -c %s "$2")" = 65 ]
+/bin/fsck.fat -n "$esp" >/tmp/fat-check.log 2>&1
+mount_state ro
+verify_previous "$2"
+close_esp
+if [ "$1" = commit ]; then
+    [ "$2" = /expected ]
+    [ "$(stat -c %s /next)" = 65 ]
+    [ "$(stat -c %s /last-linux)" = 1024 ]
+    [ "$(/bin/blockdev --getro /dev/nvme0n1p3)" = 1 ]
+    if grep -q ' ntfs3 ' /proc/mounts; then exit 1; fi
+    /bin/blockdev --setrw "$esp"
+    mount_state rw
+    verify_previous "$2"
+    /bin/busybox dd if=/next of="$state/closed.dat" bs=65 count=1 conv=notrunc,fsync 2>/dev/null
+    /bin/cmp -s /next "$state/closed.dat"
+    /bin/busybox dd if=/last-linux of="$state/last.env" bs=1024 count=1 conv=notrunc,fsync 2>/dev/null
+    close_esp
+    /bin/fsck.fat -n "$esp" >/tmp/fat-check.log 2>&1
+    mount_state ro
+    /bin/cmp -s /next "$state/closed.dat"
+    /bin/cmp -s /last-linux "$state/last.env"
+    close_esp
+else
+    [ "$1" = read ]
+fi
+trap - EXIT

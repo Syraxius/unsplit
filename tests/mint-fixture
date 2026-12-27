@@ -1,0 +1,136 @@
+#!/bin/busybox sh
+export PATH=/bin
+/bin/busybox --install -s /bin 2>/dev/null
+set -eu
+trap 'echo FAIL-SEED; poweroff -f' EXIT
+[ "$$" = 1 ]
+/bin/mount -n -t devtmpfs devtmpfs /dev
+/bin/mount -n -t proc proc /proc
+/bin/mount -n -t sysfs sysfs /sys
+[ "$(cat /sys/class/dmi/id/product_name)" = MintFixture ]
+. /profile
+while read -r m;do insmod "$m";done </load
+sleep 2
+[ "$(cat /sys/class/nvme/nvme0/serial|tr -d ' ')" = UOS-LAB ]
+ntfs=/dev/nvme0n1p3
+challenge=$(sed -n 's/.* request=\([a-f0-9.]*\).*/\1/p' /proc/cmdline)
+record() {
+    printf 'Mint-2 %s %s\n' "$new_uuid" "$(echo "$challenge"|tr . ' ')"
+}
+if grep -q 'arm=1' /proc/cmdline;then
+    [ "${#challenge}" = 130 ]
+    /bin/ntfs-3g.probe --readwrite "$ntfs"
+    /bin/mount -n -t ntfs3 -o rw "$ntfs" /mnt
+    dest=/mnt/Unsplit-$token
+    [ ! -e "$dest/active09" ]
+    [ "$(/bin/sha256sum "$dest/closed"|cut -d' ' -f1)" = "${challenge##*.}" ]
+    (set -C;record >"$dest/mint-request")
+    /bin/umount -n /mnt
+    echo PASS-ARM
+    trap - EXIT
+    poweroff -f
+fi
+if grep -q 'offline=1' /proc/cmdline;then
+    /bin/ntfs-3g.probe --readonly "$ntfs"
+    /bin/ntfsinfo -m "$ntfs" >/tmp/volume
+    grep -Eq 'Volume Flags:[[:space:]]+0x0000[[:space:]]*$' /tmp/volume
+    /bin/mount -n -t ntfs3 -o ro "$ntfs" /mnt
+    dest=/mnt/Unsplit-$token
+    [ ! -e "$dest/active09" ]
+    if [ -f /initial-receipt ]; then
+        [ ! -e "$dest/mint-request" ]
+        echo "OFFLINE-RECEIPT $(cat "$dest/closed")"
+        echo "OFFLINE-DIGEST $(/bin/sha256sum "$dest/closed" | cut -d' ' -f1)"
+    elif [ -n "$challenge" ]; then
+        [ ! -e "$dest/mint-request" ]
+        (printf 'mint-checked ';record) | /bin/cmp -s - "$dest/closed"
+    else
+        [ "$(cat "$dest/closed")" = "$new_uuid" ]
+    fi
+    /bin/e2fsck -fn "$dest/mint.ext4"
+    dev=$(/bin/losetup -r --find --show "$dest/mint.ext4")
+    /bin/mount -n -t ext4 -o ro,noload "$dev" /root
+    probe=$(sed -n 's/.* probe=\([a-f0-9-]*\).*/\1/p' /proc/cmdline)
+    [ "${#probe}" = 36 ]
+    if [ -d /dkms ]; then
+        for file in /dkms/*.ko; do
+            /bin/cmp -s "$file" "/root/usr/lib/modules/$release/updates/dkms/${file##*/}"
+        done
+    fi
+    if [ -f /preview-incident ]; then
+        [ ! -e /root/boot-probe ] && [ ! -s /root/etc/fstab ] || exit 1
+        incident=$(cat /preview-incident)
+        if [ "$incident" != none ]; then
+            printf 'unmount child filesystem (exit 32)\n' | /bin/cmp -s - "$dest/$incident"
+        fi
+    else
+        grep -Fxq "$probe" /root/boot-probe
+    fi
+    /bin/umount -n /root
+    /bin/losetup -d "$dev"
+    /bin/umount -n /mnt
+    echo PASS-OFFLINE
+    trap - EXIT
+    poweroff -f
+fi
+[ -z "$(/bin/blkid -p -s TYPE -o value "$ntfs" || :)" ]
+/bin/mkntfs -FQ "$ntfs" >/tmp/mkntfs
+/bin/mount -n -t ntfs3 -o rw,sparse "$ntfs" /mnt
+dest=/mnt/Unsplit-$token
+mkdir -p /mnt/Users /mnt/Windows/System32 "$dest"
+if [ -f /initial-receipt ]; then
+    mkdir /mnt/Windows/System32/config
+    cp /SOFTWARE /mnt/Windows/System32/config/SOFTWARE
+fi
+echo "$token" >"$dest/complete"
+if [ -f /prior ]; then echo "$new_uuid" >"$dest/closed"; fi
+if [ -f /mint-build ]; then
+    echo "$new_uuid" >"$dest/closed"
+    if [ -f /initial-receipt ]; then cp /initial-receipt "$dest/closed"; fi
+    cp -a /drivers "/mnt/UnsplitDrivers-$(cat /mint-build)"
+fi
+if [ -f /preview-incident ]; then
+    echo "$new_uuid" >"$dest/closed"
+    incident=$(cat /preview-incident)
+    if [ "$incident" != none ]; then printf 'unmount child filesystem (exit 32)\n' >"$dest/$incident"; fi
+fi
+echo '{}' >"$dest/trees.json"
+img=$dest/mint.ext4
+/bin/truncate -s 947040288768 "$img"
+dev=$(/bin/losetup --find --show "$img")
+/bin/mke2fs -q -t ext4 -F -b 4096 -i 1048576 -U "$new_uuid" -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 "$dev"
+/bin/mount -n -t ext4 "$dev" /root
+mkdir -p /root/etc /root/dev /root/tmp /root/proc /root/run /root/sys /root/boot /root/usr/lib/modules/"$release" /root/usr/lib/systemd /root/sbin /root/bin
+touch /root/etc/fstab
+printf '0.0 0 0.0\n0\nLOCAL\n' >/root/etc/adjtime
+cp /timezone /root/etc/localtime
+if [ -f /preview-incident ] || [ -f /mint-build ]; then
+    cp -a /system/. /root/
+    cp /guest /root/probe
+    mkdir -p /root/var /root/usr/bin
+else
+    cp /guest /root/usr/lib/systemd/systemd
+fi
+if [ -d /dkms ]; then
+    mkdir -p "/root/usr/lib/modules/$release/updates"
+    cp -a /dkms "/root/usr/lib/modules/$release/updates/dkms"
+fi
+ln -s /usr/lib/systemd/systemd /root/sbin/init
+cp /bin/busybox /root/bin/
+ln -s busybox /root/bin/sh
+cp /kernel /root/boot/vmlinuz-"$release"
+cp /mint.img /root/boot/initrd.img-"$release"
+cp /nvidia.ko "/root/nvidia-$release.ko"
+if [ -f /prior ]; then
+    prior=$(cat /prior)
+    mkdir "/root/usr/lib/modules/$prior"
+    cp /prior-kernel "/root/boot/vmlinuz-$prior"
+    cp /prior-mint.img "/root/boot/initrd.img-$prior"
+    cp /prior-nvidia.ko "/root/nvidia-$prior.ko"
+fi
+/bin/umount -n /root
+/bin/losetup -d "$dev"
+/bin/umount -n /mnt
+trap - EXIT
+echo PASS-SEED
+poweroff -f

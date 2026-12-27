@@ -1,0 +1,77 @@
+#!/bin/busybox sh
+# Synthetic data volume only. No firmware writes, network, shell or real OS.
+export PATH=/bin LC_ALL=C HOME=/tmp
+/bin/busybox --install -s /bin 2>/dev/null || :
+set -eu
+set -o pipefail
+umask 077
+phase=identify
+trap 'echo "FAIL fixture $phase"; poweroff -f' EXIT
+step() { echo "FIXTURE $1"; }
+stop() { step "$1"; exit 1; }
+field() { /bin/blkid -p -s "$2" -o value "$1" | tr A-Z a-z; }
+[ "$$" = 1 ]
+/bin/mount -t devtmpfs devtmpfs /dev
+/bin/mount -t proc proc /proc
+/bin/mount -t sysfs sysfs /sys
+/bin/mount -t tmpfs -o size=8m,mode=0700 tmpfs /run
+[ "$(cat /sys/class/dmi/id/product_name)" = UnsplitFixture ]
+while read -r mod; do insmod "$mod"; done </load
+if [ -f /pcr-runtime ]; then
+    /bin/mount -n -t efivarfs -o ro,nosuid,nodev,noexec efivarfs /sys/firmware/efi/efivars
+    step "EFI runtime with read-only variables"
+fi
+sleep 2
+[ "$(tr -d ' ' </sys/class/nvme/nvme0/serial)" = UOS-LAB ]
+win=/dev/nvme0n1p2
+parent=$(dirname "$(readlink -f /sys/class/block/nvme0n1p2)")
+part=$(field "$win" PART_ENTRY_UUID)
+[ "$(cat "$parent/nvme0n1p2/size")" = 1044480 ]
+[ "$(field "$win" PART_ENTRY_TYPE)" = ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 ]
+for dev in /dev/nvme0n1p*; do blockdev --setro "$dev"; done
+token=$(cat /bound-root)
+phase=unlock
+. /protected-host
+phase=read
+open_host ro
+/bin/ntfs-3g.probe --readonly "$win"
+/bin/ntfsinfo -m "$win" >/tmp/info
+grep -Eq 'Volume Flags:[[:space:]]+0x0000[[:space:]]*$' /tmp/info
+/bin/mount -n -t ntfs3 -o ro,noexec,nodev,nosuid "$win" /newroot
+[ "$(cat /newroot/UNSPLIT-DISPOSABLE.txt)" = "$part" ]
+img=/newroot/test.ext4
+[ -f "$img" ] && [ ! -L "$img" ] && [ "$(stat -c %s "$img")" = 100663296 ] || exit 1
+[ "$(field "$img" UUID)" = "$part" ]
+/bin/e2fsck -fn "$img"
+/bin/umount -n /newroot
+/bin/cryptsetup close "$mapped"
+if [ "$enroll" = yes ]; then publish_credential; fi
+phase=write
+open_host rw
+[ ! -e /run/secret/startup ]
+/bin/ntfs-3g.probe --readwrite "$win"
+/bin/mount -n --no-canonicalize -t ntfs3 -o rw,sparse,noexec,nodev,nosuid,noatime "$win" /newroot
+loop=$(/bin/losetup -f --show "$img")
+/bin/mount -n -t ext4 -o rw,noexec,nodev,nosuid "$loop" /tmp
+[ "$(cat /tmp/test-id)" = "$part" ]
+set -C
+if [ "$enroll" = yes ]; then
+    printf '%s\n' "$part" >/tmp/first
+else
+    [ "$(cat /tmp/first)" = "$part" ]
+    printf '%s\n' "$part" >/tmp/second
+    printf '%s\n' "$part" >/newroot/linux-return.txt
+fi
+phase=close
+/bin/umount -n /tmp
+/bin/losetup -d "$loop"
+/bin/e2fsck -fn "$img"
+/bin/sync -f /newroot
+/bin/umount -n /newroot
+/bin/ntfs-3g.probe --readwrite "$win"
+DM_DISABLE_UDEV=1 /bin/cryptsetup close "$mapped"
+/bin/blockdev --setro "$physical"
+[ ! -e "$win" ]
+echo "PASS fixture enroll=$enroll"
+trap - EXIT
+poweroff -f

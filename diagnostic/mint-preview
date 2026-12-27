@@ -1,0 +1,130 @@
+#!/bin/busybox sh
+# Separate, signed, disposable preview. Never run the writable startup code.
+export PATH=/bin LC_ALL=C HOME=/tmp
+/bin/busybox --install -s /bin 2>/dev/null
+set -eu
+set -o pipefail
+umask 077
+. /profile
+disk=/dev/nvme0n1
+win=/dev/nvme0n1p3
+dir=/run/initramfs
+host=$dir/outer
+dest="$host/Unsplit-$token"
+img="$dest/mint.ext4"
+lower=$dir/lower
+phase="initial checks"
+step() { phase="$*"; echo "Unsplit    $phase"; }
+stop() { echo "Unsplit    $*"; exit 1; }
+finish() {
+    trap - EXIT
+    echo "Mint preview stopped during $phase. No persistent session was opened."
+    echo "Returning to Windows in 20 seconds."
+    sleep 20
+    reboot -f
+    while :; do sleep 60; done
+}
+trap finish EXIT
+/bin/mount -n -t devtmpfs devtmpfs /dev
+/bin/mount -n -t proc proc /proc
+/bin/mount -n -t sysfs sysfs /sys
+/bin/mount -n -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
+[ "$$" = 1 ] && [ "$lab" = 0 ] && [ "$reuse_only" = 1 ] && [ "$(uname -r)" = "$release" ] ||
+    stop "Wrong preview profile."
+[ "$(cat /sys/class/dmi/id/product_name)" = "ROG Zephyrus M16 GU604VI" ] || stop "Wrong machine."
+. /preview-security
+step "Checking the paired drive"
+while read -r mod; do insmod "$mod"; done </load
+i=0
+until [ -b "$win" ]; do
+    i=$((i+1))
+    [ "$i" -lt 35 ] || stop "Missing NVMe drive."
+    sleep 1
+done
+sleep 1
+set -- /sys/class/block/nvme*
+[ "$#" = 7 ] || stop "Unexpected NVMe layout."
+field() { /bin/blkid -p -s "$2" -o value "$1" | tr A-Z a-z; }
+/bin/blockdev --setro "$disk"
+[ "$(/bin/blockdev --getro "$disk")" = 1 ]
+. /reclaimed
+[ "$(field "$win" PART_ENTRY_UUID)" = "$(cat /bound-part)" ] &&
+    [ "$(field /dev/nvme0n1p1 PART_ENTRY_UUID)" = "$(cat /bound-esp)" ] || stop "Wrong disk."
+step "Checking Windows read-only"
+/bin/ntfs-3g.probe --readonly "$win"
+/bin/ntfsinfo -m "$win" >/tmp/volume
+grep -Eq 'Volume Flags:[[:space:]]+0x0000[[:space:]]*$' /tmp/volume || stop "Unclean Windows volume."
+mkdir -m 700 "$dir"
+/bin/mount -n -t tmpfs -o mode=700,nosuid,nodev,size=2G tmpfs "$dir"
+mkdir "$host" "$lower" "$dir/upper" "$dir/work"
+/bin/mount -n -t ntfs3 -o ro,noexec,nosuid,nodev,noatime "$win" "$host"
+grep -q "^$win $host ntfs3 ro," /proc/mounts
+/bin/trial-hibernation "$host" || stop "Windows is hibernating."
+[ -d "$host/Windows/System32" ] && [ -d "$host/Users" ] || stop "Wrong Windows volume."
+[ -d "$dest" ] && [ ! -L "$dest" ] || stop "Wrong Mint directory."
+for f in "$dest/active09" "$dest/mint-request" "$dest/restart.req" "$dest/switch"; do
+    [ ! -e "$f" ] && [ ! -L "$f" ] || stop "A different session is pending."
+done
+for f in "$dest/complete" "$dest/closed" "$img"; do
+    [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %h "$f")" = 1 ] || stop "Unexpected Mint files."
+done
+printf '%s\n' "$token" | /bin/cmp -s - "$dest/complete"
+printf '%s\n' "$new_uuid" | /bin/cmp -s - "$dest/closed"
+# Old incident evidence remains on disk. Any new or changed report blocks the preview.
+incident=$(cat /preview-incident)
+[ "$incident" = none ] || [ -f "$dest/$incident" ] || stop "Missing shutdown report."
+for f in "$dest"/stop09-*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c '%h:%s' "$f")" = '1:35' ] &&
+        [ "${f##*/}" = "$incident" ] || stop "Review the latest shutdown first."
+    printf 'unmount child filesystem (exit 32)\n' | /bin/cmp -s - "$f"
+done
+step "Checking Mint read-only"
+[ "$(stat -c %s "$img")" = 947040288768 ]
+loop=$(/bin/losetup -r --find --show "$img")
+[ "$(/bin/blockdev --getro "$loop")" = 1 ] && [ "$(field "$loop" TYPE)" = ext4 ] ||
+    stop "Read-only Mint image required."
+[ "$(field "$loop" UUID)" = "$new_uuid" ]
+/bin/dumpe2fs -h "$loop" >/tmp/super 2>/dev/null
+grep -Eq '^Filesystem state:[[:space:]]+clean$' /tmp/super
+! grep -qw needs_recovery /tmp/super || stop "Journal recovery needed."
+/bin/e2fsck -fn "$loop" || stop "Mint needs an offline check."
+/bin/mount -n -t ext4 -o ro,noload,nodev,nosuid,noatime "$loop" "$lower"
+grep -q "^$loop $lower ext4 ro," /proc/mounts
+[ "$(stat -c '%a:%u:%g' "$lower")" = 755:0:0 ]
+for d in run dev proc sys etc boot usr; do
+    [ -d "$lower/$d" ] && [ ! -L "$lower/$d" ] || stop "Unexpected Mint layout."
+done
+[ -f "$lower/etc/fstab" ] && [ ! -L "$lower/etc/fstab" ] && [ ! -s "$lower/etc/crypttab" ] ||
+    stop "Unexpected Mint mount configuration."
+[ -x "$lower/usr/lib/systemd/systemd" ] && [ -d "$lower/usr/lib/modules/$release" ] ||
+    stop "Missing Mint startup files."
+[ "$(/bin/sha256sum "$lower/boot/vmlinuz-$release" | cut -d' ' -f1)" = "$(cat /kernel.sha256)" ]
+step "Checking Mint startup files"
+/bin/trial-clock "$lower" --native || stop "Check Mint init and clock settings."
+chmod 755 "$dir/upper"
+/bin/mount -n -t overlay overlay -o "lowerdir=$lower,upperdir=$dir/upper,workdir=$dir/work" /newroot
+[ "$(stat -c '%a:%u:%g' /newroot)" = 755:0:0 ]
+rm /newroot/etc/fstab
+echo '# Unsplit temporary Mint preview' >/newroot/etc/fstab
+chmod 644 /newroot/etc/fstab
+. /mint-start
+[ "$native" = /mint-stage ] || stop "Mint startup archive changed."
+mkdir "$native/preview"
+cp /bin/busybox "$native/preview/busybox"
+[ -x "$native/preview/busybox" ] || stop "Missing preview recovery tools."
+echo "$loop" >"$dir/device"
+umask 022
+if [ -f /gpu-ready ]; then
+    mkdir -p /run/systemd/system/gpu-manager.service.d
+    cp /gpu-ready /run/unsplit-gpu-ready
+    printf '%s\n' '[Unit]' 'After=systemd-udev-trigger.service' '[Service]' \
+        'ExecStartPre=-/usr/bin/timeout 12 /bin/sh /run/unsplit-gpu-ready' \
+        >/run/systemd/system/gpu-manager.service.d/90-unsplit-ready.conf
+fi
+echo "Unsplit Mint preview. Local changes in RAM disappear at shutdown." >/run/unsplit-trial
+step "Starting Mint preview. Changes disappear at shutdown."
+/bin/mount -n --move /newroot "$native/root"
+for d in run sys dev proc; do /bin/mount -n --move "/$d" "$native/$d"; done
+unset LC_ALL
+exec /bin/busybox switch_root "$native" /init

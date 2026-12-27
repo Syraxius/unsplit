@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Unsplit Space Planner
+GenericName=Dual Boot Space Planner
+Comment=Compare Windows and Linux storage requirements without changing partitions
+Exec=unsplit-planner
+Icon=unsplit-planner
+Terminal=false
+Categories=System;
+Keywords=Windows;Linux;Mint;Storage;EFI;

@@ -1,0 +1,130 @@
+#!/bin/sh
+# PID 1 on the disposable Windows fixture only.
+[ "$$" = 1 ] && [ "$0" = /init ] && [ -f /alpine.tar.gz ] || exit 1
+export PATH=/bin LC_ALL=C
+/bin/busybox --install -s /bin
+set -eu
+trap 'echo "FAIL early boot"; poweroff -f' EXIT
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+test -d /sys/firmware/efi
+for m in libahci ahci nls_utf8 ntfs3; do insmod "/$m.ko"; done
+for i in $(seq 20); do [ ! -b /dev/sda3 ] || break; sleep 1; done
+disk=/sys/block/sda
+grep -q '^UNSPLITLAB *$' "$disk/device/model"
+test "$(cat "$disk/size")" = 167837696
+test "$(cat "$disk/sda3/start")" = 329728
+test "$(cat "$disk/sda3/size")" = 167473152
+test ! -e /dev/sdb
+mkdir -p /dev/mapper
+dmsetup create view --table '0 167772160 linear /dev/sda 32768'
+dmsetup create windows --table '0 167473152 linear /dev/dm-0 296960'
+dmsetup table
+ntfs-3g.probe --readwrite /dev/dm-1 || {
+    status=$?
+    echo "REFUSE NTFS probe status=$status"
+    trap - EXIT
+    poweroff -f
+    exit 1
+}
+mount -t ntfs3 -o ro /dev/dm-1 /host
+dir=/host/Unsplit
+test "$(tr -d '\r\n' </host/UNSPLIT.TXT)" = UNSPLIT-WINPE-MARKER
+if test -e /host/hiberfil.sys; then
+    echo "REFUSE hibernation file present"
+    umount /host
+    exit 1
+fi
+test ! -L "$dir"
+img=$dir/linux.img
+test ! -L "$img"
+mode=
+for option in $(cat /proc/cmdline); do
+    case "$option" in unsplit=*) mode=${option#unsplit=} ;; esac
+done
+case "$mode" in
+    install|check|shell|cut-reserve|cut-write|cut-trim)
+        test -s "$dir/READY.OK"
+        grep -q '^PASS installed desktop' "$dir/LAST.LOG"
+        test ! -e "$dir/DETACHED.OK"
+        n=$mode
+        ;;
+    "") ;;
+    *) exit 1 ;;
+esac
+previous=Windows
+if test -z "$mode"; then
+    if test -f "$dir/Pressure.bin"; then
+        n=4
+    elif test -f "$dir/W2.OK"; then
+        n=3
+    else
+        n=2
+    fi
+    last=$((n-1))
+    previous=W$last
+    test "$(tr -d '\r\n' <"$dir/W$last.OK")" = "WINDOWS-$last"
+    grep -q "^PASS WINDOWS $last" "$dir/W$last.LOG"
+    test ! -e "$dir/L$n.TXT"
+fi
+test "$(stat -c %s "$dir/RESCUE.BIN")" = 1073741824
+test "$(stat -c %b "$dir/RESCUE.BIN")" -ge 2097152
+margin=$(cat "$dir/GAP.KIB")
+test "$margin" -le 262144
+test "$margin" -ge 32768
+if test "$n" = 2 || test "$n" = install; then
+    if test "$n" = 2; then test "$(stat -c %s "$dir/WIN.BIN")" = 67108864; fi
+    test ! -e "$img"
+else
+    test ! -e "$dir/WIN.BIN"
+    test -f "$img"
+    test "$(stat -c %h:%s "$img")" = 1:85899345920
+fi
+echo "PASS clean handoff $previous to L$n"
+umount /host
+mount -t ntfs3 -o sparse /dev/dm-1 /host
+if test "$n" = 2 || test "$n" = install; then
+    truncate -s 85899345920 "$img"
+    /bin/mke2fs -q -F -m 0 -i 1048576 -t ext4 -b 4096 \
+        -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$img"
+fi
+losetup /dev/loop0 "$img"
+if test -n "$mode"; then /bin/e2fsck -fn /dev/loop0; fi
+mount -t ext4 -o discard /dev/loop0 /linux
+if test "$n" = 2 || test "$n" = install; then
+    tar -xzf /alpine.tar.gz -C /linux
+    mkdir -p /linux/host /linux/shutdown
+    cp /session /linux/sbin/unsplit-test
+fi
+# Bound the entire ext4 filesystem, including writes by root. Unwritten
+# extents consume ext4 blocks without writing their contents to NTFS.
+free_kib() { df -Pk "$1" | tail -1 | awk '{print $4}'; }
+rm -f /linux/.reserved
+sync
+if test "$mode" = cut-reserve; then
+    echo 'CUT reserve'
+    sleep 60
+    exit 1
+fi
+fstrim -v /linux
+sync
+outer=$(free_kib /host)
+inner=$(free_kib /linux)
+test "$outer" -gt $((margin + 16384))
+delta=$((inner - outer + margin))
+test "$delta" -gt 0
+fallocate -l $((delta * 1024)) /linux/.reserved
+chmod 000 /linux/.reserved
+sync
+gap=$(( $(free_kib /host) - $(free_kib /linux) ))
+echo "L$n reservation_KiB=$delta target_KiB=$margin gap_KiB=$gap"
+test "$gap" -ge $((margin - 8192))
+test "$gap" -le $((margin + 8192))
+mount -t tmpfs tmpfs /linux/shutdown
+mkdir /linux/shutdown/old
+cp -a /bin /lib /lib64 /finish /linux/shutdown/
+echo "$n" >/linux/shutdown/phase
+for m in host dev sys proc; do mount -o move "/$m" "/linux/$m"; done
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+exec switch_root /linux /sbin/unsplit-test

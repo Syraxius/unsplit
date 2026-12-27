@@ -1,0 +1,99 @@
+#!/bin/sh
+# PID 1 in a disposable VM. No formatting without *all* the lab markers.
+[ "$$" = 1 ] && [ "$0" = /init ] && [ -f /ntfs3.ko ] || exit 1
+export PATH=/bin LC_ALL=C
+/bin/busybox --install -s /bin
+set -eu
+trap 'poweroff -f' EXIT
+mount -t devtmpfs devtmpfs /dev
+mount -t sysfs sysfs /sys
+mount -t proc proc /proc
+insmod /ntfs3.ko
+if [ -d /sys/firmware/efi ]; then fw=UEFI; else fw=BIOS; fi
+serial=$(cat /sys/block/vda/serial)
+echo "Linux $(uname -r) firmware=$fw serial=$serial"
+device=/dev/vda2
+mkdir /host /inner
+image=/host/system.raw
+test "$(blockdev --getsize64 "$device")" = 268435456
+test "$(cat /sys/block/vda/vda2/start)" = 264192
+
+format_lab() {
+    case "$1" in
+        ntfs) mkntfs -Q -F -q -s 512 -p 0 -H 255 -S 63 "$2" ;;
+        ext4) /bin/mke2fs -q -F -m 0 -t ext4 -b 4096 -E nodiscard "$2" ;;
+        *) exit 1 ;;
+    esac
+}
+mount_lab() {
+    case "$1" in
+        ntfs) mount -t ntfs3 -o "$2,sparse" "$3" "$4" ;;
+        ext4) mount -t ext4 -o "$2" "$3" "$4" ;;
+    esac
+}
+if [ "$serial" = lab-provision ]; then
+    test "$fw" = UEFI
+    test "$(blockdev --getro "$device")" = 0
+    marker=$(dd if="$device" bs=1 count=12 2>/dev/null)
+    case "$marker" in
+        BOOTLAB:ntfs) outer=ntfs; inner=ext4 ;;
+        BOOTLAB:ext4) outer=ext4; inner=ntfs ;;
+        *) echo "Missing lab provisioning marker"; exit 1 ;;
+    esac
+    format_lab "$outer" "$device"
+    mount_lab "$outer" rw "$device" /host
+    truncate -s 320M "$image"
+    # Format ext4 using mke2fs's file path and NTFS using a block device.
+    if [ "$inner" = ext4 ]; then format_lab "$inner" "$image"; fi
+    losetup /dev/loop0 "$image"
+    if [ "$inner" = ntfs ]; then format_lab "$inner" /dev/loop0; fi
+    mount_lab "$inner" rw,discard /dev/loop0 /inner
+    mkdir /inner/bin /inner/dev /inner/proc /inner/sys /inner/outer
+    cp /bin/busybox /inner/bin/busybox
+    echo "$inner in $outer" > /inner/identity
+    # This program is loaded only from the persistent inner filesystem.
+    cat > /inner/check.sh <<'CHECK'
+set -eu
+trap '/bin/busybox poweroff -f' EXIT
+test "$$" = 1
+read -r identity < /identity
+test "$identity" = "$2 in $3"
+case "$2" in ntfs) fs=ntfs3 ;; ext4) fs=ext4 ;; *) exit 1 ;; esac
+/bin/busybox grep "^/dev/loop0 / $fs ro," /proc/mounts
+/bin/busybox grep '^/dev/vda2 /outer ' /proc/mounts
+echo "PASS $1 root $identity"
+CHECK
+    sync
+    allocated() { echo $(( $(stat -c %b "$image") * 512 )); }
+    before=$(allocated)
+    dd if=/dev/urandom of=/inner/probe bs=1M count=8 conv=fsync 2>/dev/null
+    sync
+    full=$(allocated)
+    rm /inner/probe
+    sync
+    fstrim /inner
+    sync
+    after=$(allocated)
+    echo "Logical bytes $(stat -c %s "$image"), allocated bytes before/write/reclaim $before $full $after"
+    test "$full" -lt 268435456
+    test $((full - before)) -ge 7340032
+    test $((full - after)) -ge 7340032
+    umount /inner
+    losetup -d /dev/loop0
+    umount /host
+    echo "PASS $fw setup $inner in $outer"
+    exit 0
+fi
+
+# Neither of the two cold boot tests can modify the virtual disk.
+test "$serial" = lab-readonly
+test "$(blockdev --getro "$device")" = 1
+# Probe each filesystem independently. There is no header on system.raw.
+outer=$(/bin/blkid -p -s TYPE -o value "$device")
+mount_lab "$outer" ro "$device" /host
+losetup -r /dev/loop0 "$image"
+inner=$(/bin/blkid -p -s TYPE -o value /dev/loop0)
+mount_lab "$inner" ro /dev/loop0 /inner
+mount -o move /host /inner/outer
+for fs in dev sys proc; do mount -o move "/$fs" "/inner/$fs"; done
+exec switch_root /inner /bin/busybox sh /check.sh "$fw" "$inner" "$outer"

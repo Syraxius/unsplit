@@ -1,0 +1,41 @@
+# Inside the verified, read-only paired root. Only a builder-approved
+# initramfs and init script may supply this optional second stage.
+native=
+prepare_mint() {
+    archive=/newroot/boot/initrd.img-$release
+    [ -d /newroot/boot ] && [ ! -L /newroot/boot ] && [ -f "$archive" ] && [ ! -L "$archive" ] || return 0
+    . /mint-profile
+    if [ "$(/bin/sha256sum "$archive" | cut -d' ' -f1)" != "$mint_hash" ]; then
+        echo "Mint startup image changed. Using the paired startup path."
+        return 0
+    fi
+    mkdir /mint-stage
+    /bin/mount -n -t tmpfs -o mode=755,size=640M tmpfs /mint-stage
+    # Skip x86 early microcode cpio records. The kernel is already running.
+    # The builder validates all offsets and pins the complete input digest.
+    (
+        cd /mint-stage
+        if [ "$early_blocks" -gt 0 ]; then
+            /bin/busybox dd if="$archive" bs=512 skip="$early_start" count="$early_blocks" 2>/dev/null |
+                /bin/cpio --quiet -idmu --no-absolute-filenames
+        fi
+        /bin/busybox tail -c "+$main_start" "$archive" | /bin/zstd -qdc >main.cpio
+        /bin/cpio --quiet -idmu --no-absolute-filenames <main.cpio
+        rm main.cpio
+        [ -x init ] && [ ! -L init ] && [ "$(/bin/sha256sum init | cut -d' ' -f1)" = "$script_hash" ] ||
+            exit 1
+        [ -x usr/bin/run-init ] && [ -x scripts/init-top/udev ] && [ -x scripts/init-bottom/udev ] ||
+            exit 1
+        # Inherit the early mounts and the already checked root. Keep Mint's
+        # init-top, module loading, init-premount, init-bottom and run-init.
+        cp /mint-handoff init
+        chmod 755 init
+        # Keep the first stage's EFI policy, including a read-only efivarfs.
+        if [ -f scripts/init-top/00_mount_efivarfs ]; then
+            printf '#!/bin/sh\nexit 0\n' >scripts/init-top/00_mount_efivarfs
+        fi
+        for d in dev proc sys run root; do mkdir -p "$d"; [ ! -L "$d" ] || exit 1; done
+    )
+    native=/mint-stage
+}
+prepare_mint

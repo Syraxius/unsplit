@@ -1,0 +1,68 @@
+#!/bin/busybox sh
+export PATH=/bin
+/bin/busybox --install -s /bin 2>/dev/null
+exec >/dev/ttyS0 2>&1
+set -eu
+trap 'echo FAIL-GUEST;poweroff -f' EXIT
+echo ENTERED-MINT
+cat /run/unsplit-mint-start
+if [ -e /run/unsplit-capacity ]; then cat /run/unsplit-capacity; fi
+[ "$(cat /sys/module/module/parameters/sig_enforce)" = Y ]
+dmesg |grep -Ei 'secureboot|secure boot|lockdown|x.509 cert.*(localhost|Unsplit)'|tail -14
+grep -q ' /sys/firmware/efi/efivars efivarfs ro,' /proc/mounts
+dmesg | grep -Ei "MokList|machine keyring|EFI variables" || :
+version=$(uname -r)
+if [ -f /run/unsplit-canonical ]; then
+    [ "$(cat /run/unsplit-canonical)" = "$version" ]
+    gpu="/usr/lib/modules/$version/updates/dkms/nvidia.ko"
+    if [ -f /run/initramfs/mint-console ] || [ -f /run/initramfs/mint-permanent ]; then
+        for file in /run/unsplit-modules/*.ko; do
+            target="$(dirname "$gpu")/${file##*/}"
+            grep -F " $target tmpfs ro," /proc/mounts
+            cmp -s "$target" "$file"
+        done
+    else
+        [ -s "$gpu" ] && [ -s "/run/initramfs/lower$gpu" ] || exit 1
+        cmp -s "$gpu" "/run/initramfs/lower$gpu" && exit 1
+        [ "$?" = 1 ]
+    fi
+    insmod "$gpu" || :
+    echo CANONICAL-PROBE
+else
+    insmod "/nvidia-$version.ko" || :
+fi
+dmesg|grep -Ei 'nvidia|signature|rejected'|tail -10
+dmesg | grep -Fq 'NVRM: No NVIDIA GPU found.'
+probe=$(cat /proc/sys/kernel/random/boot_id)
+echo "$probe" >/boot-probe
+echo "BOOT-PROBE $version $probe"
+echo DRIVER-PROBE
+if [ -f /run/initramfs/mint-console ] || [ -f /run/initramfs/mint-permanent ]; then
+    [ "$(cat /proc/1/comm)" = systemd ]
+    mount -o bind /dev/ttyS0 /dev/console
+    trap - EXIT
+    exit 0
+fi
+if grep -q '^overlay / overlay rw,' /proc/mounts; then
+    [ "$(cat /proc/1/comm)" = systemd ]
+    grep -q ' /run/initramfs/outer ntfs3 ro,' /proc/mounts
+    grep -q ' /run/initramfs/lower ext4 ro,' /proc/mounts
+    for node in /sys/class/block/nvme*; do [ "$(cat "$node/ro")" = 1 ]; done
+    [ ! -e /run/initramfs/shutdown ]
+    [ "$(cat /boot-probe)" = "$probe" ]
+    [ ! -e /run/initramfs/lower/boot-probe ]
+    echo RAM-ONLY
+    trap - EXIT
+    # PID 1 handles shutdown through poweroff.target.
+    exit 0
+fi
+trap - EXIT
+mount --make-rprivate /
+# Only this synthetic root redirects the shutdown console to the test serial port.
+mount -o bind /dev/ttyS0 /dev/console
+cd /run/initramfs
+mount -o move /dev dev
+mount -o move /proc proc
+mount -o move /sys sys
+pivot_root . oldroot
+exec /shutdown poweroff

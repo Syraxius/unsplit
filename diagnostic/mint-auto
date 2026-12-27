@@ -1,0 +1,42 @@
+# Only included in the unencrypted, permanent, signed Mint profile.
+# The first receipt is pinned in the UKI. Later receipts also require the
+# separate, post-unmount observation in the paired system partition.
+check_mint_request() {
+    for file in "$dest"/stop09-* "$dest/mint-request" "$dest/restart.req" "$dest/switch" \
+        "$host/Windows/WinSxS/pending.xml" "$host/Windows/WinSxS/reboot.xml" \
+        "$host/Windows/servicing/Sessions/SessionsPending.xml"; do
+        [ ! -e "$file" ] && [ ! -L "$file" ] || stop "Finish Windows updates or review the prior shutdown."
+    done
+    build=$(cat /mint-build)
+    echo "$build" | grep -Eq '^[a-f0-9]{32}$' || stop "Wrong Mint build."
+    record="$dest/closed"
+    [ -f "$record" ] && [ ! -L "$record" ] && [ "$(stat -c %h "$record")" = 1 ] &&
+        [ "$(stat -c %s "$record")" -le 256 ] || stop "Missing Mint shutdown receipt."
+    if [ ! -f "$dir/previous" ]; then
+        grep -q "^$win $host ntfs3 ro," /proc/mounts || stop "Windows must be read-only."
+        GCONV_PATH=/gconv /bin/mint-servicing "$host/Windows/System32/config/SOFTWARE" ||
+            stop "Check Windows Update in Windows before starting Mint."
+        cp "$record" "$dir/previous"
+        prior=$(/bin/sha256sum "$dir/previous" | cut -d' ' -f1)
+        if [ "$prior" != "$(cat /mint-seed)" ]; then
+            read -r checked version image_id previous_build nonce parent <"$dir/previous"
+            echo "$nonce $parent" | grep -Eq '^[a-f0-9]{32} [a-f0-9]{64}$' ||
+                stop "Unknown Mint receipt."
+            printf 'mint-checked Mint-Menu-1 %s %s %s %s\n' "$new_uuid" "$build" "$nonce" "$parent" |
+                /bin/cmp -s - "$dir/previous" || stop "Receipt belongs to another image or build."
+        fi
+        printf '%s\n' "$prior" >"$dir/expected"
+        cp /mint-build /bound-esp /menu-proof /last-linux "$dir/"
+        /menu-proof read "$dir/expected" || stop "Check the startup menu and the previous shutdown in Windows."
+        nonce=$(tr -d '-' </proc/sys/kernel/random/uuid)
+        echo "$nonce" | grep -Eq '^[a-f0-9]{32}$' || stop "Cannot generate a Mint session ID."
+        printf 'Mint-Menu-1 %s %s %s %s\n' "$new_uuid" "$build" "$nonce" "$prior" >"$dir/mint-request"
+    fi
+    /bin/cmp -s "$dir/previous" "$record" || stop "Mint shutdown receipt changed."
+}
+
+consume_mint_request() {
+    check_mint_request
+    rm "$dest/closed"
+    /bin/sync -f "$host"
+}

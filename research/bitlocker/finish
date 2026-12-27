@@ -1,0 +1,17 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ -f /id ] || exit 1
+set -eu
+trap 'echo "FAIL finish"; poweroff -f' EXIT
+export PATH=/bin
+for name in host dev sys proc; do mkdir "/$name"; mount -o move "/old/$name" "/$name"; done
+umount /old
+/bin/e2fsck -fn /dev/loop0
+losetup -d /dev/loop0
+echo "Linux checked $(cat /id)" >>/host/Unsplit/linux.txt
+sync
+umount /host
+cryptsetup close win
+test ! -e /dev/dm-0
+echo 'PASS encrypted shutdown'
+trap - EXIT
+poweroff -f

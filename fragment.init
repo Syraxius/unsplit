@@ -1,0 +1,73 @@
+#!/bin/sh
+# No standalone mode. The NTFS target is always the disposable fragment test disk.
+[ "$$" = 1 ] && [ "$0" = /init ] || exit 1
+export PATH=/bin LC_ALL=C
+/bin/busybox --install -s /bin
+set -eu
+trap 'echo "FAIL fragment fixture line=$LINENO"; poweroff -f' EXIT
+mount -t devtmpfs devtmpfs /dev
+mount -t sysfs sysfs /sys
+mount -t proc proc /proc
+insmod /ntfs3.ko
+test "$(cat /sys/block/vda/serial)" = BRIDGE-FRAGS
+test "$(cat /sys/block/vdb/serial)" = BRIDGE-PATTERN
+test "$(cat /sys/block/vdb/ro)" = 1
+sectors=$(cat /sys/block/vda/size)
+case "$sectors" in
+    16777216) bytes=6442450944 ;;
+    67108864) bytes=85899345920 ;;
+    *) exit 1 ;;
+esac
+test "$(cat /sys/block/vda/vda1/start)" = 2048
+test "$(cat /sys/block/vda/vda1/size)" = "$((sectors - 4096))"
+test ! -e /dev/vda2
+mkntfs -F -Q -L USFRAG -q -p 2048 -H 255 -S 63 /dev/vda1
+mount -t ntfs3 -o sparse /dev/vda1 /win
+cd /win
+echo 'UNSPLIT-FRAGMENT-FIXTURE' >fragment.tag
+truncate -s "$bytes" scattered.img.partial
+if test "$sectors" = 67108864; then
+    mkdir /base
+    mount -t squashfs -o ro /dev/vdb /base
+    /bin/mke2fs -q -t ext4 -F -m 0 -b 4096 -i 65536 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 scattered.img.partial
+    losetup /dev/loop0 scattered.img.partial
+    mount -t ext4 /dev/loop0 /lin
+    /bin/cp -a /base/. /lin/
+    sync
+    umount /lin
+    umount /base
+    losetup -d /dev/loop0
+else
+    /bin/dd if=/dev/vdb of=scattered.img.partial bs=4K iflag=fullblock conv=notrunc,sparse,fsync
+fi
+mv scattered.img.partial scattered.img
+truncate -s "$bytes" packed.img.packing
+/bin/dd if=scattered.img of=packed.img.packing bs=1M iflag=fullblock conv=notrunc,sparse,fsync
+/bin/cmp scattered.img packed.img.packing
+mv packed.img.packing packed.img
+test "$(stat -c %s packed.img)" = "$bytes"
+test "$(stat -c %b packed.img)" -lt "$((bytes / 512))"
+test "$(stat -c %b scattered.img)" -lt "$((bytes / 512))"
+echo "SECTORS $(stat -c %b scattered.img) $(stat -c %b packed.img)"
+if test "$sectors" = 67108864; then
+    for name in scattered packed; do
+        min=0
+        if test "$name" = packed; then min=8388608; fi
+        losetup /dev/loop0 "$name.img"
+        /bin/e2fsck -fn /dev/loop0
+        mount -t ext4 /dev/loop0 /lin
+        fstrim -v -m "$min" /lin
+        sync
+        fallocate -l 48318382080 /lin/.reserve
+        sync
+        umount /lin
+        losetup -d /dev/loop0
+    done
+    echo "TRIMMED $(stat -c %b scattered.img) $(stat -c %b packed.img)"
+fi
+cd /
+sync
+umount /win
+echo 'PASS packed image byte comparison'
+trap - EXIT
+poweroff -f

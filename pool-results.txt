@@ -1,0 +1,81 @@
+mkfs.fat 4.2 (2021-01-31)
+=== UEFI setup | both in pool
+BdsDxe: loading Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+BdsDxe: starting Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+Linux 6.8.0-31-generic firmware=UEFI serial=lab-provision
+=== Both roots installed
+0 524288 thin-pool 0 423/4096 632/4096 - rw no_discard_passdown error_if_no_space - 1024
+Shared pool free: 216.50 MiB (3464 of 4096 chunks)
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1               229096      2124    221732   1% /lin
+/dev/dm-2               262140      4972    257168   2% /win
+=== /lin wrote 160 MiB
+0 524288 thin-pool 0 433/4096 3191/4096 - rw no_discard_passdown error_if_no_space - 1024
+Shared pool free: 56.56 MiB (905 of 4096 chunks)
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1               229096    165964     57892  74% /lin
+/dev/dm-2               262140      4972    257168   2% /win
+=== /lin deleted and trimmed
+0 524288 thin-pool 0 424/4096 631/4096 - rw no_discard_passdown error_if_no_space - 1024
+Shared pool free: 216.56 MiB (3465 of 4096 chunks)
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1               229096      2124    221732   1% /lin
+/dev/dm-2               262140      4972    257168   2% /win
+=== /win wrote 160 MiB
+0 524288 thin-pool 0 436/4096 3190/4096 - rw no_discard_passdown error_if_no_space - 1024
+Shared pool free: 56.62 MiB (906 of 4096 chunks)
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1               229096      2124    221732   1% /lin
+/dev/dm-2               262140    168812     93328  64% /win
+=== /win deleted and trimmed
+0 524288 thin-pool 0 424/4096 631/4096 - rw no_discard_passdown error_if_no_space - 1024
+Shared pool free: 216.56 MiB (3465 of 4096 chunks)
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1               229096      2124    221732   1% /lin
+/dev/dm-2               262140      4972    257168   2% /win
+e2fsck 1.47.0 (5-Feb-2023)
+Pass 1: Checking inodes, blocks, and sizes
+Pass 2: Checking directory structure
+Pass 3: Checking directory connectivity
+Pass 4: Checking reference counts
+Pass 5: Checking group summary information
+/dev/dm-1: 18/65536 files (0.0% non-contiguous), 8793/65536 blocks
+PASS UEFI setup both in pool
+[    4.990601] reboot: Power down
+=== UEFI root | ext4 in pool
+BdsDxe: loading Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+BdsDxe: starting Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+Linux 6.8.0-31-generic firmware=UEFI serial=lab-root-ext4
+0 524288 thin-pool 0 424/4096 631/4096 - ro no_discard_passdown queue_if_no_space - 1024
+Shared pool free: 216.56 MiB (3465 of 4096 chunks)
+/dev/dm-1 / ext4 ro,relatime,stripe=16 0 0
+PASS UEFI root ext4 in pool
+[    1.736917] reboot: Power down
+=== UEFI root | ntfs in pool
+BdsDxe: loading Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+BdsDxe: starting Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+Linux 6.8.0-31-generic firmware=UEFI serial=lab-root-ntfs
+0 524288 thin-pool 0 424/4096 631/4096 - ro no_discard_passdown queue_if_no_space - 1024
+Shared pool free: 216.56 MiB (3465 of 4096 chunks)
+/dev/dm-1 / ntfs3 ro,relatime,uid=0,gid=0,iocharset=utf8 0 0
+PASS UEFI root ntfs in pool
+[    1.852635] reboot: Power down
+=== BIOS root | ext4 in pool
+
+SYSLINUX 6.04 20240408 Copyright (C) 1994-2015 H. Peter Anvin et al
+Linux 6.8.0-31-generic firmware=BIOS serial=lab-root-ext4
+0 524288 thin-pool 0 424/4096 631/4096 - ro no_discard_passdown queue_if_no_space - 1024
+Shared pool free: 216.56 MiB (3465 of 4096 chunks)
+/dev/dm-1 / ext4 ro,relatime,stripe=16 0 0
+PASS BIOS root ext4 in pool
+[    1.671169] reboot: Power down
+=== BIOS root | ntfs in pool
+
+SYSLINUX 6.04 20240408 Copyright (C) 1994-2015 H. Peter Anvin et al
+Linux 6.8.0-31-generic firmware=BIOS serial=lab-root-ntfs
+0 524288 thin-pool 0 424/4096 631/4096 - ro no_discard_passdown queue_if_no_space - 1024
+Shared pool free: 216.56 MiB (3465 of 4096 chunks)
+/dev/dm-1 / ntfs3 ro,relatime,uid=0,gid=0,iocharset=utf8 0 0
+PASS BIOS root ntfs in pool
+[    1.549171] reboot: Power down
+Block pool lab passed

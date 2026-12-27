@@ -1,0 +1,140 @@
+#!/bin/busybox sh
+# Disposable QEMU only. The signed image binds one test disk and one pairing.
+set -eu
+export PATH=/bin LC_ALL=C
+[ "$$" = 1 ] || exit 1
+/bin/busybox --install -s /bin
+umask 077
+set -o pipefail
+trap 'echo "REFUSED stage=$phase"; sync; poweroff -f' EXIT
+phase=startup
+step() { echo "$*"; }
+stop() { echo "$*"; exit 1; }
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mount -t tmpfs tmpfs /run
+[ "$(cat /sys/class/dmi/id/product_name)" = UnsplitFixture ]
+dmesg | grep -F 'secureboot: Secure boot enabled'
+dmesg | grep -F 'Kernel is locked down from EFI Secure Boot'
+while read -r mod; do insmod "$mod"; done </load
+sleep 1
+[ "$(tr -d ' ' </sys/class/nvme/nvme0/serial)" = UOS-LAB ]
+if [ -f /system-disk ]; then
+    [ "$(cat /sys/block/nvme0n1/size)" = 142606336 ]
+    mount -t efivarfs -o ro efivarfs /sys/firmware/efi/efivars
+    expected_size=72458698752
+else
+    [ "$(cat /sys/block/nvme0n1/size)" = 46137344 ]
+    expected_size=22548578304
+fi
+[ ! -b /dev/sda ] && [ ! -b /dev/nvme1n1 ]
+field() { /bin/blkid -p -s "$2" -o value "$1" | tr A-Z a-z; }
+parent=/sys/block/nvme0n1
+win=/dev/nvme0n1p3
+part=$(field "$win" PART_ENTRY_UUID)
+token=$(cat /bound-root)
+[ "$part" = "$(cat /bound-part)" ]
+[ "$(/bin/blockdev --getsize64 "$win")" = "$expected_size" ]
+[ "$(field /dev/nvme0n1p1 PART_ENTRY_UUID)" = "$(cat /bound-esp)" ]
+for dev in /dev/nvme0n1p*; do /bin/blockdev --setro "$dev"; done
+phase=unlock
+. /protected-host
+phase=read-only
+open_host ro
+/bin/ntfs-3g.probe --readonly "$win"
+mount -t ntfs3 -o ro,noatime,nodev,nosuid,noexec "$win" /host
+[ "$(cat /host/UNSPLIT-DISPOSABLE.txt)" = "$part" ]
+if [ -f /system-disk ]; then
+    [ -s /host/Windows/System32/ntoskrnl.exe ]
+    [ "$(tr -d '\r' </host/Unsplit/seed.txt)" = US-WIN-AUTH-LAB ]
+    echo "PASS Windows system files on encrypted host"
+fi
+[ ! -e /host/active ] && [ ! -e /host/hiberfil.sys ]
+img=/host/mint.ext4
+if [ -e "$img" ]; then
+    [ "$(stat -c %h:%s "$img")" = 1:16106127360 ]
+    [ -f /host/desktop-ok ]
+    if [ "$enroll" = yes ]; then
+        [ "$(cat /host/approve-pairing)" = "$token" ] || stop "Missing Windows re-pairing approval"
+    else
+        [ "$(cat /host/desktop-ok)" = "$token" ] || stop "Stale pairing"
+    fi
+    /bin/e2fsck -fn "$img"
+else
+    [ "$enroll" = yes ] && [ ! -e /host/desktop-ok ] && [ -b /dev/vda ]
+    [ "$(cat /sys/block/vda/ro)" = 1 ]
+    mount -t squashfs -o ro /dev/vda /base
+    grep -qx 'RELEASE=22.3' /base/etc/linuxmint/info
+    grep -qx 'EDITION="Cinnamon"' /base/etc/linuxmint/info
+fi
+umount /host
+DM_DISABLE_UDEV=1 /bin/cryptsetup close "$mapped"
+[ ! -e /sys/block/dm-0 ]
+phase=enroll
+if [ "$enroll" = yes ]; then publish_credential; fi
+phase=storage
+open_host rw
+[ ! -e /run/secret/startup ] && [ ! -e /run/secret/sealed ]
+/bin/ntfs-3g.probe --readwrite "$win"
+mount -t ntfs3 -o rw,sparse,nodev,nosuid,noexec,noatime "$win" /host
+[ "$(cat /host/UNSPLIT-DISPOSABLE.txt)" = "$part" ]
+(set -C; echo "$token" >/host/active)
+sync
+if [ ! -e "$img" ]; then
+    phase=copy
+    echo "LAB installing Linux Mint 22.3"
+    /bin/truncate -s 15G "$img"
+    /bin/mke2fs -q -t ext4 -F -m 0 -b 4096 -i 16384 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$img"
+    /bin/losetup /dev/loop0 "$img"
+    mount -t ext4 /dev/loop0 /linux
+    /bin/cp -a /base/. /linux/
+    sync
+    umount /base
+    for d in dev sys proc; do mount --bind "/$d" "/linux/$d"; done
+    chroot /linux /bin/sh -ec '
+        umask 022
+        export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+        test -x /usr/bin/cinnamon
+        test -x /usr/bin/gnome-calculator
+        useradd -m -s /bin/bash labuser
+        mkdir -p /etc/lightdm/lightdm.conf.d
+        printf "[Seat:*]\nautologin-user=labuser\nautologin-user-timeout=0\nuser-session=cinnamon\n" >/etc/lightdm/lightdm.conf.d/99-lab.conf
+        echo "/dev/loop0 / ext4 defaults 0 0" >/etc/fstab
+        echo unsplit-mint >/etc/hostname
+        echo "127.0.1.1 unsplit-mint" >>/etc/hosts
+        # The observer owns this serial console for the whole session. A getty
+        # would hang up its open descriptor when it initializes the terminal.
+        for unit in serial-getty@ttyS0 casper casper-md5check systemd-tpm2-setup systemd-tpm2-setup-early; do
+            ln -sf /dev/null "/etc/systemd/system/$unit.service"
+        done
+        mkdir -p /etc/xdg/autostart /etc/systemd/system/multi-user.target.wants
+        printf "[Desktop Entry]\nType=Application\nName=Lab calculator\nExec=gnome-calculator\n" >/etc/xdg/autostart/lab.desktop
+        printf "[Unit]\nAfter=systemd-user-sessions.service\n[Service]\nExecStart=/usr/local/sbin/lab-observe\n" >/etc/systemd/system/lab.service
+        ln -s ../lab.service /etc/systemd/system/multi-user.target.wants/lab.service
+    '
+    for d in dev sys proc; do umount "/linux/$d"; done
+    cp /observe /linux/usr/local/sbin/lab-observe
+    chmod 755 /linux/usr/local/sbin/lab-observe
+    sync
+    umount /linux
+    /bin/e2fsck -fn /dev/loop0
+    /bin/losetup -d /dev/loop0
+    echo "PASS installed Mint ext4"
+fi
+phase=handoff
+/bin/losetup /dev/loop0 "$img"
+mount -t ext4 /dev/loop0 /linux
+[ -x /linux/sbin/init ]
+if [ "$enroll" = yes ] && [ -e /host/approve-pairing ]; then rm /host/approve-pairing; fi
+dir=/run/initramfs
+mkdir "$dir"
+mount -t tmpfs -o size=96m,mode=700 tmpfs "$dir"
+for d in dev sys proc outer oldroot tmp run; do mkdir "$dir/$d"; done
+cp -a /bin /lib /lib64 /shutdown /bound-root /bound-part "$dir/"
+mount -o move /host "$dir/outer"
+mount -o move /run /linux/run
+for d in dev proc sys; do mount -o move "/$d" "/linux/$d"; done
+umask 022
+export PATH=/usr/sbin:/usr/bin:/bin:/sbin
+exec /bin/busybox switch_root /linux /sbin/init

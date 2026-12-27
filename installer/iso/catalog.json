@@ -1,0 +1,11 @@
+{
+  "linuxmint-22.3-cinnamon-64bit.iso": "a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4",
+  "linuxmint-22.3-mate-64bit.iso": "7609294da613b75eea89bb918292125e9f06418a368136fb190466e15bf8c373",
+  "linuxmint-22.3-xfce-64bit.iso": "45a835b5dddaf40e84d776549e0b19b3fbd49673b6cc6434ebddbfcd217df776",
+  "ubuntu-24.04.5.1-desktop-amd64.iso": "4da4a0c9035da8e68a59a838674f403f0a54472c78a83b4fb7f78d03588f85a7",
+  "kubuntu-24.04.5-desktop-amd64.iso": "ae59e59c54337bcd8f8e60825b4a3f58797121ae0e89855524ffc92b8075c1d6",
+  "debian-live-13.8.0-amd64-gnome.iso": "2135003cc5d324312720ab26161c1546b5e0a1a382d5e1a18bf0092bdeb7ff9c",
+  "debian-live-13.8.0-amd64-kde.iso": "6ef2eef1c21766fb9be53c668e4420719e4f0c07c836d9eaad8dcc74ad4dfc91",
+  "Fedora-Workstation-Live-45-1.4.x86_64.iso": "68338c6bfe4f0d64151f2e47efe9f44a8855ad05b460e56b844fb3fa2c9a3beb",
+  "Fedora-KDE-Desktop-Live-45-1.4.x86_64.iso": "79703d9f3b21a4f7873f2874ec129d6511cb00a08532d8f9b36daacaa96e97a5"
+}

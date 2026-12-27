@@ -1,0 +1,1366 @@
+Unsplit removable boot check 01 | 2026-12-20
+
+Build and virtual trials
+
+Ubuntu 24.04 amd64, GCC 13.3.0, systemd-ukify and systemd-boot-efi 255.4-1ubuntu8.19
+Ubuntu package SHA-256
+7abe2cbea8e7e6db8ced62cfe9917a8f2e781b8aeb83d5d08d0cfc298e4cc014  linux-image-7.0.0-44-generic_7.0.0-44.44~24.04.1_amd64.deb
+17c1f3a8d3f8e8b0a7fac53939fb90066e2f7a8cd576413e6264d99fa1152683  linux-modules-7.0.0-44-generic_7.0.0-44.44~24.04.1_amd64.deb
+
+Two builds in the same lab were byte-identical. EFI length 17925120 bytes.
+QEMU 8.2.2, KVM, Q35, OVMF 2024.02, FAT32 USB, Secure Boot off.
+Each run used a new writable USB image. The 7 and 6 cases included a writable
+synthetic NVMe disk with empty GPT partitions. The 0 case had no NVMe device.
+The leading PASS means the test matched its expected result. The verifier
+checked serial output, guest shutdown, QMP counters and whole-drive hashes.
+
+Image SHA-256 0ae58c9edced70364844ed5a670baa6effb3ed268dfcd6aae6c3043b75a9c31a
+PASS partitions=7 result=PASS read_bytes={'stick': 18122240, 'ssd': 40960} writes=0 discards=0 identical_disks guest_poweroff
+PASS partitions=6 result=CHECK read_bytes={'stick': 18122240, 'ssd': 40960} writes=0 discards=0 identical_disks guest_poweroff
+PASS partitions=0 result=CHECK read_bytes={'stick': 18122240} writes=0 discards=0 identical_disks guest_poweroff
+
+Owner-run physical trial | ASUS GU604VI | 1 observed boot
+
+The FAT32 USB readback matched the tested EFI digest above. The pre-boot
+inventory showed Secure Boot off and Setup Mode on. The owner supplied
+a photograph of the result screen. All nine checks showed OK.
+
+  Kernel 7.0.0-44-generic
+  OK     Read-only system interfaces
+  OK     UEFI startup
+  OK     Expected kernel
+  OK     Target model or lab VM
+  OK     VMD, NVMe and filesystem modules
+  OK     NTFS3 registered
+  OK     ext4 registered
+  OK     Loop driver present
+  OK     Expected NVMe layout by count only
+  NVMe namespaces 1     Partitions 7
+  RESULT PASS
+
+The diagnostic checked partition numbering and driver availability.
+It did not mount a disk filesystem, unlock Windows or boot a nested root.
+Only the VM runs measured writes and discards. The photograph shows the
+shutdown countdown. Automatic power-off was not independently observed.
+
+Post-trial return | original Mint installation confirmed
+
+The owner reported a return to Mint. A read-only SSH check found Mint 22.3
+Cinnamon running 7.0.0-44-generic. The current Ubuntu firmware entry pointed
+to the shim on internal partition 1. The root was ext4 on internal partition
+5. The SanDisk was visible and unmounted when checked, so USB absence at
+startup is unconfirmed. Secure Boot remained off and Setup Mode remained on.
+The Windows Boot Manager entry referenced the same internal EFI partition
+and its loader file was present.
+
+Post-trial Windows session | owner-supplied PowerShell photographs
+
+Windows reached an interactive session. The specific firmware entry used
+was not captured. The owner ran five native Windows queries.
+
+  manage-bde -status C:    Fully Decrypted, 0.0% encrypted, Protection Off
+  Get-Volume -DriveLetter C    NTFS, Healthy, OK
+  fsutil dirty query C:    NOT Dirty at query time
+  reagentc /info    Windows RE enabled, disk 0 partition 4
+  powercfg /a    S0 low power idle, Hibernate and Fast Startup available
+
+The displayed free space exceeded the staging estimate from the Mint
+inventory. This is a preliminary comparison of rounded values. Availability
+does not establish the Fast Startup setting or the state of a later shutdown.
+The dirty bit was checked while Windows was running. The recovery location
+alone cannot establish the contents of partition 4 or authorize moving it.
+The complete Windows report and cross-system geometry check remain pending.
+No Unsplit storage driver or migrated installation was tested in this session.
+
+This is development evidence. No independent hardware qualification was earned.
+
+Return from Windows | Mint 22.3, kernel 7.0.0-44-generic
+
+A new SSH session confirmed the internal Ubuntu firmware entry and the
+original ext4 root on partition 5. Secure Boot remained off and Setup Mode
+on. The 681 GiB NTFS partition was unmounted. With device access restricted
+to read-only, ntfs-3g.probe --readonly succeeded. ntfsinfo reported flags
+0x0000. This does not establish safe write access or disable hibernation.
+The partition's write and discard counters remained zero during the checks.
+
+Installed Mint | temporary NTFS and ext4 in private RAM
+
+The initial NTFS3 mount failed with unknown filesystem type. Mint's
+mint-blacklist-ntfs3.conf blocks autoloading. No policy was changed.
+The follow-up test used ntfs-3g 2022.10.3. An initial mount check failed
+because a regular backing file appeared as fuse. The revised check also
+accepts fuse when the mount source matches the exact scratch file.
+The service denied direct access to physical disks. The test used a
+256 MiB scratch NTFS file and a 160 MiB sparse ext4 image inside it.
+
+  NTFS free bytes before 239108096
+  NTFS free bytes after writing 32 MiB 205553664
+  NTFS free bytes after deletion, TRIM and remount 205553664
+  PASS SHA-256 on remount, markers, deletion and two offline ext4 checks
+  CHECK NTFS recovered 0 bytes despite fstrim reporting 140292096 bytes
+
+This path failed the space return criterion. All test filesystems were
+unmounted and temporary storage discarded. The Windows volume stayed
+unmounted. No partition table or recovery change was attempted.
+
+Unsplit RAM storage check 02 | test of a different driver in QEMU
+
+The EFI image uses the pinned Ubuntu packages above. Only ntfs3.ko is
+included. The two loop nodes access images in RAM. A 32 MiB sample is
+compared byte for byte after reopening both filesystems. Markers survive
+a final read-only remount. The minimum free-space return is 31 MiB.
+These runs recovered 32736 KiB. This is a different execution environment
+from the Mint comparison and does not isolate the cause of the difference.
+
+Early verification required a read on every test disk. Check 02 omits
+NVMe, so the verifier now requires zero SSD reads for 02 and positive
+reads for inventory check 01. Overlapping VM trials also hit the builder
+memory limit. Interrupted runs are excluded. Completed trials follow.
+
+Image SHA-256 72c90725bf01383de783975852ce13b6f3c161e4c1c64f80d1ee2191c7aa6214
+  NTFS free KiB    259076 -> 226276 -> 259012
+PASS partitions=7 result=PASS read_bytes={'stick': 18056704, 'ssd': 0} writes=0 discards=0 identical_disks guest_poweroff
+  NTFS free KiB    259076 -> 226276 -> 259012
+PASS partitions=6 result=PASS read_bytes={'stick': 18056704, 'ssd': 0} writes=0 discards=0 identical_disks guest_poweroff
+  NTFS free KiB    259076 -> 226276 -> 259012
+PASS partitions=0 result=PASS read_bytes={'stick': 18056704} writes=0 discards=0 identical_disks guest_poweroff
+
+Negative control in a temporary build with the FITRIM call omitted
+  NTFS free KiB    259076 -> 226276 -> 226244
+  CHECK  Allocation and space return
+PASS partitions=7 result=CHECK read_bytes={'stick': 18056704, 'ssd': 0} writes=0 discards=0 identical_disks guest_poweroff
+
+Owner-run physical trial | ASUS GU604VI | RAM storage check 02
+
+The owner photographed the result of the USB boot after the EFI file was
+verified against the digest above. Kernel 7.0.0-44-generic reported only
+RAM and loop devices and loaded NTFS3. All 13 checks showed OK, including
+byte-for-byte verification after remount and both final markers.
+
+  NTFS free KiB    259076 -> 226276 -> 259012
+  RESULT PASS
+
+NTFS free space dropped by 32800 KiB during the 32 MiB write. Deletion and
+TRIM restored 32736 KiB (31.96875 MiB). The final reading was 64 KiB below
+the initial reading. All three measurements matched the VM trials exactly.
+This one run cannot explain the difference or show whether it accumulates.
+Both filesystems lived in RAM. A remount within one boot does not establish
+persistence across shutdown, SSD behavior or interoperability with Windows.
+No installation, migration or independent qualification was performed.
+After the diagnostic, SSH confirmed the internal Ubuntu firmware entry,
+Mint 22.3 on the original ext4 partition and an unmounted Windows volume.
+The SanDisk was present at inspection. The photo establishes the displayed
+result, not whether shutdown was automatic or the stick had been removed.
+
+Journal allocation | QEMU direct kernel boot under KVM
+
+Each cycle writes a new 32 MiB pattern to ext4. A new guest process
+reopens the same virtual NVMe disk, compares every byte, deletes the
+sample, issues TRIM and checks the markers after a read-only remount.
+The test uses one extra boot to verify the last write. All figures below
+are bytes of free space inside the synthetic 256 MiB NTFS volume.
+
+  Scenario                    Start       After 100   After 256   After 300
+  Initially sparse journal    266395648   259842048   249655296   249655296
+  Journal reserved up front   249655296   249655296   249655296   249655296
+
+The first smoke run exposed a reversed unmount return check in the new
+test harness. It was corrected before these runs. A 100-cycle sparse
+trial failed the 1 MiB cumulative threshold by ending 6553600 bytes below
+its baseline. In the extended trial, the gap leveled off at 16740352 bytes
+on cycle 256. That trial also failed the threshold. Both offline ext4
+checks passed. The 16 MiB ext4 journal occupied blocks 2591 through 6686.
+The NTFS allocation map showed the first 16 newly allocated 4 KiB clusters
+within that range. The lab now copies all journal blocks, including zeroes,
+when seeding the sparse image. This accounts for the same storage earlier.
+The reserved trial verified 300 payloads, with exactly 33554432 bytes
+returned each time. The final ext4 check passed. These are clean synthetic
+boot cycles. They do not count as production boot or power-loss trials.
+
+Unsplit USB persistence check 03 | QEMU/OVMF, Secure Boot off
+
+A writes a 32 MiB sample. B verifies it in a new boot before deletion
+and TRIM. C checks the completed state without writing. The original
+logging connection closed after the C screen capture. The full rerun
+below used a log in the lab container. The separate mismatch run used
+a different pairing marker and refused the test before any writes.
+These figures describe virtual media only. Neither this diagnostic nor
+the synthetic cycles exercise the Windows installation on the laptop.
+
+6f3e28d999710fa0c9ca0eb9088b11812ce0d9d82c2748fb1e8cab6cd953fa50  EFI/BOOT/BOOTX64.EFI
+56c1cc3235e45c48510530e13f07d33b594180c1171f70d05418a098c3821e0b  UNSPLIT3/PAIR.ID
+5db5ea60fd9e6302e23db09038b37405cfd960dd5d569e880996655839d3db46  UNSPLIT3/POOL.IMG
+PASS stage=A free_KiB=(243804, 211036) reads={'stick': 60071424, 'ssd': 0} usb_write=True ssd_unchanged ext4_ok guest_poweroff
+PASS stage=B free_KiB=(211036, 243804) reads={'stick': 97312256, 'ssd': 0} usb_write=True ssd_unchanged ext4_ok guest_poweroff
+PASS stage=C free_KiB=None reads={'stick': 19487232, 'ssd': 0} usb_write=False ssd_unchanged ext4_ok guest_poweroff
+PASS stage=mismatch free_KiB=None reads={'stick': 17825792, 'ssd': 0} usb_write=False ssd_unchanged ext4_ok guest_poweroff
+
+Owner-run USB persistence check 03 | ASUS GU604VI | 2026-12-20
+
+Before the trial the SanDisk readback matched the three initial hashes
+above. The owner supplied photographs of both result screens, each
+showing kernel 7.0.0-44-generic and RESULT PASS.
+
+  Stage                         NTFS free KiB      Change KiB
+  1 / 2  WRITE                  243804 -> 211036       -32768
+  2 / 2  VERIFY AND RECLAIM     211036 -> 243804       +32768
+
+The first stage wrote and synced 32 MiB and passed the read-only check.
+The second reported "Previous boot: every byte verified" before deletion
+and TRIM. Its final read-only check passed. Both pairs of readings match
+QEMU exactly. The ending free space equals the initial value.
+
+The readings are for the NTFS image inside a FAT32 file on the USB.
+They measure reuse within that image, not physical flash reclamation.
+The diagnostic excludes NVMe and VMD drivers. The photos establish
+cross-boot persistence of this sample. They do not establish abrupt
+power-loss recovery, a boot from a migrated root or Windows compatibility.
+
+Return from check 03 | Mint 22.3 Cinnamon, kernel 7.0.0-44-generic
+
+The first SSH connection timed out. A retry confirmed the original
+Ubuntu boot entry, ext4 root on partition 5 and EFI partition 1. Secure
+Boot was off and Setup Mode on. Windows Boot Manager was still present.
+The Windows volume was unmounted. The USB was present and unmounted at
+inspection. Its presence or absence during Mint startup is unknown.
+
+Read-only follow-up on the completed USB
+
+  fsck.fat -n passed. EFI and pairing file matched the original hashes.
+  Copied POOL.IMG to tmpfs from a private read-only FAT mount.
+  ntfs-3g.probe --readonly succeeded on the copy. Extracted root.ext4.
+  USBTEST held the matching tag followed by stage C.
+  Both 4096-byte keep files matched the generated pattern. No /sample.
+  e2fsck -fn exited 0 on both reads. 12/40960 files, 6709/40960 blocks.
+  dumpe2fs reported clean. Both reads had future timestamp warnings.
+
+At the repeat check, ext4 recorded its last mount and write at 21:54:56
+and 21:54:57 UTC. Mint showed 14:00:27 UTC and the hardware clock read
+22:00:06 on the same date. Mint reported LocalRTC=yes and synchronized
+system time. The difference is consistent with the diagnostic using the
+hardware clock directly. The lab comparison below isolates that effect.
+No clock change or filesystem repair was attempted. USB partition and
+Windows volume counters showed zero writes and discards during inspection.
+
+The Mint-only plan estimated 123.72 GiB of Windows staging space. The
+running kernel and initramfs totalled 197542980 bytes against 188637184
+free on the ESP, a shortfall of 8905796 bytes even for one pair. This
+excludes packaging overhead. The three-image estimate was 661834956 bytes.
+The current Windows report and cross-system comparison remain pending.
+
+Clock comparison | QEMU/OVMF | same check 03 build as the USB trial
+
+Two lab runs used fresh copies of the packaged files and stages A and B
+of the original persistence verifier. Each QEMU process started with a
+fixed RTC base on the same date. The two bases differed by eight hours.
+The lab captured dumpe2fs -h and e2fsck -fn on the extracted ext4 files.
+
+  QEMU -rtc base              Last write A/B    e2fsck status and warnings
+  2026-12-20T14:05:14         14:05:17          0 both, no clock warnings
+  2026-12-20T22:05:14         22:05:17          0 both, future mount and write
+
+The host checks ran at 14:06:19 and 14:07:23 UTC. Both runs verified
+the payload and returned all 32768 KiB. Advancing the virtual RTC alone
+reproduced the warnings. This experiment does not establish how the
+physical RTC acquired its offset. The updated host verifier accepted the
+saved control image from stage A and rejected its future-dated counterpart.
+The EFI executable is unchanged. Early boot time handling remains open.
+
+Alpine USB boot 04 | QEMU/OVMF | 2026-12-20
+
+Kernel and modules as in check 01. The static EFI init uses libcrypto
+for SHA-256. EFI size 17748992 bytes. Pinned guest archive and initial
+build file hashes follow.
+
+2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5  alpine-minirootfs-3.22.8-x86_64.tar.gz
+4776d7a1f6d3d2dab98f8bb2849a7924d743207cd86b943b74a39cb3714dae62  EFI/BOOT/BOOTX64.EFI
+bf84bfc80483c794f47a99f5e3098050cd032a29780628539766868edba2de98  UNSPLIT4/PAIR.ID
+52ddb1e517bbf16bcd290fd9bfab2fea1b3c87f0d12a2bedf4b592e4ef09cd96  UNSPLIT4/POOL.IMG
+
+Initial VM boots with Alpine's BusyBox init ran the shell but stalled
+at the requested restart action. They timed out. The revised build runs
+a single-purpose shell init as PID 1 and directly execs the shutdown
+helper in RAM. The release checks below apply to that revised build.
+
+One early negative control requested a 1970 virtual RTC. The guest
+recorded writes in 2069 after its eight-hour correction. The initial
+lower-bound guard allowed this and the lab rejected the unexpected write.
+The final guard checks both ends of the window from five minutes before
+the init build to seven days after it. The test simulates the measured
+RTC offset of +8 hours. Early and late controls use 2020 and 2070.
+
+The guest moved the ext4 system mount to /, ran its init with Alpine
+BusyBox and musl, checked the local apk database and logged via syslog.
+Boot A wrote random data to the second ext4 mount at /home. Boot B
+verified it read-only. Both pivoted to RAM, unmounted the filesystems and
+powered off. Offline checks verified both ext4 images without timestamp
+warnings, compared the system image to its original and independently
+hashed the sample. On boot B the full virtual USB hash was unchanged.
+
+PASS for a fault means the expected CHECK occurred before handoff, with
+no virtual USB or SSD writes. The tamper case changed one byte of the
+root image. The mismatch case used an unrelated pairing marker.
+PASS stage=A sample_sha256=03cb27d9849daf3bfbb177892ca1f552110329b5659f037a0e3a1d1667fb05a8 reads={'stick': 162257920, 'ssd': 0} usb_write=True ssd_unchanged ext4_ok guest_poweroff
+PASS stage=B sample_sha256=03cb27d9849daf3bfbb177892ca1f552110329b5659f037a0e3a1d1667fb05a8 reads={'stick': 125975040, 'ssd': 0} usb_write=False ssd_unchanged ext4_ok guest_poweroff
+PASS stage=mismatch sample_sha256=None reads={'stick': 17891328, 'ssd': 0} usb_write=False ssd_unchanged ext4_ok guest_poweroff
+PASS stage=tamper sample_sha256=None reads={'stick': 90065408, 'ssd': 0} usb_write=False ssd_unchanged ext4_ok guest_poweroff
+PASS stage=early sample_sha256=None reads={'stick': 90069504, 'ssd': 0} usb_write=False ssd_unchanged ext4_ok guest_poweroff
+PASS stage=clock sample_sha256=None reads={'stick': 90069504, 'ssd': 0} usb_write=False ssd_unchanged ext4_ok guest_poweroff
+
+The drive counters and whole-USB comparisons above apply only to QEMU.
+
+Alpine USB boot 04 | ASUS GU604VI | 2026-12-20 | 2 owner-run boots
+
+Both photographed screens showed RESULT PASS with kernel 7.0.0-44-generic.
+They showed the Alpine 3.22.8 PID 1, shell, apk and syslog checks passing,
+followed by clean unmounts of home, the Alpine root, NTFS and the USB.
+
+  1 / 2  BOOT AND SAVE    Saved and checked 32 MiB in /home    6ccb788802b2b93d...
+  2 / 2  READ-ONLY BOOT   Previous boot verified all 32 MiB    6ccb788802b2b93d...
+
+The original Mint 22.3 installation was running again via the Ubuntu
+entry with ext4 root on partition 5 and the ESP on partition 1. Secure
+Boot remained off and Setup Mode on. Windows Boot Manager was present
+and the Windows volume was unmounted. The USB was connected and unmounted
+at inspection. Its presence during Mint startup is unknown.
+
+Read-only inspection from Mint
+
+  fsck.fat -n passed. EFI and PAIR.ID matched the build hashes above.
+  Copied EFI and POOL.IMG to tmpfs through a private read-only FAT mount.
+  ntfs-3g.probe --readonly succeeded on the copy. The paired USBTEST
+  marker held B. Both 4096-byte keep files matched the generated pattern.
+  The extracted Alpine root matched system.sha in the EFI initramfs.
+  debugfs read all 33554432 sample bytes from root.ext4, used as /home.
+  Their SHA-256 matched the entire saved sample.sha and both photo prefixes.
+
+  SHA-256 after the trial
+  fab46cfdfd5d9fe44c53ae11f43d66bc0006697ebefe7b95a60922657629b6c4  UNSPLIT4/POOL.IMG
+  3873bf64bcf547a0007914fcc892a1a0a5373c5dcdde3953c836cb598b5f4ad5  alpine.ext4
+  6ccb788802b2b93d8cb1d67f114589de16314b538f996055d9cd7d416735b24c  /home/sample
+
+  e2fsck -fn exited 0 for both copies without future timestamp warnings.
+  dumpe2fs reported both clean. Times below are UTC on 2026-12-20.
+  alpine.ext4  530/16384 files   4255/16384 blocks   last write 14:25:44
+  root.ext4     14/40960 files  14902/40960 blocks   last write 14:39:06
+
+Mint showed 14:45:45 UTC during inspection and the RTC read 22:45:23.
+The temporary eight-hour correction worked for this trial. It assumes
+the measured offset on this laptop. General clock handling remains open.
+Partition counters showed zero writes and discards on the USB and Windows
+partitions during the Mint inspection. The USB was left unmounted.
+
+This was a custom Alpine init with a read-only root and separate home on
+a USB scratch image. The test excluded NVMe and VMD modules. It did not
+exercise a Mint desktop, the installed Windows volume or power loss.
+
+Ubuntu desktop test 05 | QEMU/KVM, OVMF | 2026-12-20
+
+The private EFI uses kernel 7.0.0-44-generic and the USB-only module list
+from check 04. The root contains selected Ubuntu 24.04 amd64 files from
+195 pinned inputs. Xorg used modesetting with simpledrm, acceleration
+disabled. IceWM, D-Bus, Studio and xterm ran under uid 1000. An earlier
+fbdev prototype failed to find a screen in QEMU and was discarded.
+
+Initial SHA-256
+25379d7b0055ba6e6729a98b98bd66cdb8131a7402e5bd3af8b0fe30a1f2aee2  EFI/BOOT/BOOTX64.EFI
+6ed3bb095072a442cc26d951397cebb19cfc1c5345b975eed48c18bdbe6f32a8  UNSPLIT5/PAIR.ID
+bbcdf0b5c5531ea409a6f291da54f9669258bf945cad774c0c0dc44ed36037f1  UNSPLIT5/POOL.IMG
+ffe307e01add97da073d574959b31edf28ee7d37195eafa11ba4f93c35e23fe6  desktop.ext4
+cc264068cc7a6d653a9efed8b0fe013eb2c2c9ad2710eeb93e1e89d07c6e45be  diagnostic/desktop.sha256
+
+Two setup cycles recovered all allocated sample space. Each test below
+used a fresh virtual USB. Each boot ran a new QEMU process with its own
+firmware variables and a separate seven-partition NVMe test disk.
+
+Four pairs passed. Wallpaper SHA-256 after both boots of each pair
+  key 1  Lagoon  5a5e9b390ff17c175342750a75d2dec260833a4022174d08bc7185675c3914ab
+  key 2  Ember   d5d79ccfcf2cda58ee177b1ae107045f6be8ea6d9c49e2843b84e2ba55506931
+  key 3  Iris    1bdf0ef885ff27717070cc6056c5e7e45102f7910702d04f987c0f70b6630f50
+  timer  Lagoon  c0cb3e1c38fe4f9c59cb06050a71c844a24419665c661c5ecffeeab5d9113e08
+
+Boot A read 570702848 USB bytes and wrote to the USB. Boot B read
+329943552 USB bytes with zero writes and an unchanged whole-USB hash.
+Offline extraction checked the full 32 MiB checksum and palette.
+The second boot displayed the selected wallpaper from disk.
+
+Five refusal tests passed. Each stopped before the desktop started
+with zero writes and identical drive hashes across the refusal boot.
+  wrong pairing         17891328 USB bytes read
+  changed root         294287872
+  clock in 2020        294291968
+  clock in 2070        294291968
+  changed wallpaper    329943552
+The last trial first saved a fresh wallpaper successfully. Between
+boots the verifier flipped one pixel data bit in the disposable copy.
+After refusal it checked the damaged bytes and original checksum again.
+
+All 14 boots powered themselves off. The verifier checked each ext4
+image offline without errors or future timestamp warnings and compared
+the guest root against the input for that trial. QEMU reported zero
+NVMe reads, writes and discards throughout. These are VM observations.
+No installed Windows volume or physical GPU driver was exercised.
+
+Ubuntu desktop test 05 | GU604VI | 2026-12-20
+
+The first boot photo shows PASS, Lagoon / timer, the sample prefix
+a8ffd10360f5d6a9 and successful unmounts. The owner reported that
+number keys did not work. The next desktop displayed Lagoon read-only,
+the same prefix and All pixels verified. No final second text receipt
+was supplied. No additional boot of this test was requested.
+
+Back in the original Mint installation a read-only inspection checked
+the pairing, stage B, pinned desktop root, two sentinels, both ext4
+filesystems and the complete 32 MiB payload against sample.sha.
+No future-time warning appeared. SHA-256 after the trial
+a8ffd10360f5d6a938531a3bf3a7f65064feb4b4a449aca3cc74d69f4023342a  /home/sample
+6dba74e3836304d1355c41ff2b0d8d7e958e73b2c8a1ac1d1bd094f262f66ef9  UNSPLIT5/POOL.IMG
+
+Shared space test 06 | QEMU/KVM, OVMF | 2026-12-20
+
+Mint reported an AT interface and an ASUS N-KEY USB keyboard. The
+original 05 image configured only AT. Check 06 adds pinned hid,
+hid-generic and usbhid modules and configures matching AT and USB
+keyboards in Xorg. The test reports discovery and selection separately.
+
+Initial SHA-256
+bf65b409d9416cc77a481bf1efa8a3d6816c11aca204ab96fd915584e5cb48f7  EFI/BOOT/BOOTX64.EFI
+e16c01fc8a007e28c2bf634a2d590ed688f337d359a34c3ac4288684e48bf0bc  UNSPLIT6/PAIR.ID
+4bb15c742fd71b0c1b8dbd25e4f11f175d18df915b7fac3d6308140023efc287  UNSPLIT6/POOL.IMG
+bce77049f31474dbddde7b1ed983d299e0f412233569bb02ebbb12def0066000  desktop.ext4
+
+Two fixture cycles returned all allocated sample space. Five successful
+workloads included AT only (key 1), USB only (key 2), both (key 3),
+no keyboard (timer 1) and AT with no key (timer 1 before replay).
+Each read 570833920 bytes from its temporary USB and completed stage C.
+
+                  NTFS free KiB                 ext4 free KiB
+Option               1        2        3           1        2        3
+Start           242484   242484   242484      125536   125536   125536
+Direct write    111412   127796   144180      125536   125536   125536
+Linux write      45876    45876    45876       60000    43616    27232
+Direct delete   176948   160564   144180       60000    43616    27232
+Linux retry     152372   135988   119604       35424    19040     2656
+Linux TRIM      242484   242484   242484      125536   125536   125536
+
+The 24 MiB request fit inside ext4 for every workload. The test writer
+declined it to preserve 40 MiB on NTFS, then allowed the same request
+after deleting the direct file. Both writers ran under Linux. This
+exercises a single controlled workload without concurrent allocations.
+
+Six expected refusals left USB hashes unchanged with zero writes
+  wrong pairing           18022400 USB bytes read
+  changed root           294418944
+  clock in 2020          294423040
+  clock in 2070          294423040
+  insufficient headroom  294423040
+  completed image         19986944
+
+All 11 VM boots powered off. QEMU recorded zero NVMe reads, writes and
+discards. The verifier checked disk hashes, both ext4 filesystems offline,
+the root against each trial's input and the USB stage marker. No physical
+keyboard, installed Windows volume or production guard was tested here.
+
+Combined 06 and 07 rehearsal | 2026-12-20
+
+One additional QEMU boot with CHECK07.cmd present, AT and USB keyboards
+and option 2. NTFS free KiB 242484 -> 45876 -> 242484. The VM read
+570833920 USB bytes and zero NVMe bytes. The unchanged disk and launcher
+checks passed. The new verifier on a copy of the resulting image confirmed
+the paired C marker, pinned desktop digest and two offline ext4 checks.
+
+PowerShell 7.4.20 on Linux parsed the generated command. Mock Windows
+storage, firmware and encryption tests used temporary files. These tests
+exclude cmd.exe, Windows token elevation and native Windows providers.
+
+The original Mint installation collected the paired GPT digest locally.
+After adding only CHECK07.cmd to the designated USB, a FAT check and
+read-only verification of the launcher, EFI file, pairing and pristine
+pool passed. No physical 06 or 07 result is inferred from preparation.
+
+Shared space test 06 | GU604VI | 2026-12-20 | PASS
+
+The photographed result shows kernel 7.0.0-44-generic, one AT and one
+USB input and option 2 selected by keyboard. Linux wrote 112 MiB directly
+to USB scratch NTFS and 80 MiB through ext4. The installed SSD was outside
+the test. Every reading matched QEMU option 2.
+
+Free KiB            NTFS      ext4
+Start             242484    125536
+Direct write      127796    125536
+Linux write        45876     43616
+Direct delete     160564     43616
+Linux retry       135988     19040
+Linux TRIM        242484    125536
+
+The test writer refused another 24 MiB to preserve 40 MiB on NTFS.
+After direct deletion the retry succeeded and the data verified. Both
+free counts returned to baseline. The nested filesystems and USB unmounted.
+This guard covered the test writer only.
+
+Windows check 07 | GU604VI | 2026-12-20 | verification passed, writes blocked
+
+Windows reported decrypted NTFS, dirty flag false and hibernation disabled
+false. It saved and read back its report on the paired USB. The original
+Mint installation booted. Read-only verification 600 seconds after capture
+matched the pairing, EFI loader, launcher, GPT identities, seven partition
+extents and Windows and Mint digests of the full 512 MiB USB pool. Stage C,
+the pinned desktop image and both offline ext4 checks passed.
+
+Windows free bytes       184039075840
+Staging estimate bytes   133003058381
+Estimated margin bytes    51036017459
+Single EFI shortfall          8905796 bytes
+
+The removable plan returned exit 2 (full_shutdown_required). The internal
+boot plan also reported insufficient_efi_space. Windows RE points to
+partition 4. Its relocation remains unverified. No installation, Windows
+volume write by Unsplit, partition change or reclaim was performed.
+
+08  Private Mint copy trial, first physical boot and USB repair
+
+OVMF/KVM on a synthetic seven-partition NVMe disk and removable USB
+passed copy, checksum comparison, switching to the copied root with RAM
+writes and a second read-only boot. Repeated with a minimal Mint systemd
+service. Disk hashes remained unchanged on reboot and on all six refusals
+(missing, expired or mismatched approval, hiberfil.sys, insufficient
+space, changed GPT). Also booted the synthetic systemd fixture with the
+128 GiB image limit and 40 GiB reserve. Windows preparation was tested
+with PowerShell mocks before the physical trial.
+
+Readback after a read-only remount verified the private loader, PREP08.cmd,
+instructions and previous loader backup on the paired USB. No approval
+file was present at initial staging. The Windows partition recorded zero
+writes during staging.
+
+The first physical trial reached Mint 22.3 tty1. The owner reported
+setmntent permission denied. The screen showed failed D-Bus and a failed
+LightDM dependency. The original Mint partition then booted normally
+with both services active and the same ACPI warning. Read-only inspection
+found the matching approval, completion marker and 137438953472-byte
+mint.ext4 file on Windows. The marker is written after checksum comparison.
+
+Before the fix, the VM showed mode 0700 at / and 0755 at the lower root.
+The regular test account could not execute /bin/sh. The RAM upper directory
+now has mode 0755. Its parent remains private. Both the lower root and
+merged root must have mode 0755 and owner and group 0 before handoff.
+
+Ten cases passed under OVMF/KVM in each of two configurations, BusyBox
+and Mint systemd 255 with D-Bus. UID 1000 read /etc/mtab and could not
+traverse /run/unsplit. In the systemd runs it also queried the system bus.
+The replacement booted the existing copy and refused a missing copy with
+valid approval. Disk hashes matched before and after repeat and refused boots.
+
+Read-only remount verified the replacement USB loader, instructions and
+previous files in CHECK08. Windows partition write and discard counters
+remained zero during repair.
+
+08  Physical repeat boot on the GU604VI
+
+The replacement reached the local LightDM X11 greeter on Mint 22.3 with
+kernel 7.0.0-44-generic. D-Bus, LightDM, thermald, power-profiles-daemon,
+Bluetooth and nvidia-persistenced were active. UID 1000 could read the
+mount table and query the system bus. Root permissions were 0755 and
+the backing directory was 0700.
+
+SSH inspection confirmed the following storage path during that boot.
+  Windows partition 3    ntfs3 read-only at /run/unsplit/host
+  mint.ext4              128 GiB, matching completion marker
+  /dev/loop0             read-only ext4 at /run/unsplit/lower
+  /                      overlay with upper and work on tmpfs under /run
+  Original partition 5   unmounted and read-only
+
+The NVMe disk and all seven partitions reported read-only. Swap was off.
+UID 1000 created and synced a 1 MiB random file under its home directory.
+The bytes matched the tmpfs upper file. The lower file was absent. The
+test removed the file and verified its removal. NVMe counters were
+unchanged across the test, with zero sectors written or discarded and
+one flush recorded since boot.
+
+casper-md5check.service failed looking for /cdrom/md5sum.txt. This is a
+live ISO check. Docker and containerd were running, but two container
+starts failed because the kernel rejected nested OverlayFS upper
+directories on the trial root. No container settings were changed.
+After sign-in, logind reported an active local Cinnamon X11 user session
+and the user's Cinnamon process was running. Return to Windows and
+persistent desktop writes remain unverified.
+
+08  EFI space check during the active Cinnamon session
+
+Partition 1 was block-protected and mounted read-only in a private
+namespace for measurement, then unmounted. The Microsoft boot manager
+and original Ubuntu loader directory were present. Partition 1 reported
+zero sectors written or discarded.
+
+Available EFI bytes              188637184
+Mint kernel plus full initramfs  197542980
+Repaired USB boot image           24213504
+
+At the USB image size the planner's 32 MiB minimum for each of three
+images plus 66 MiB of overhead gives 162 MiB. This is a sizing exercise.
+The trial still requires the paired USB. Measure the actual internal
+build and validate update and fallback before installing anything.
+
+09  Internal boot and persistent image trial, staged on original Mint
+
+OVMF/KVM with a synthetic seven-partition NVMe disk and Mint 22.3 shim,
+GRUB, systemd and D-Bus. The seed copy ran with trial 08. No USB device
+was attached for the following twelve boots.
+
+Keyboard selection of Linux (GRUB) reached the distribution menu fixture
+and successfully selected an advanced entry. Windows launched a test
+EFI application at the Microsoft boot path. Both kept the full disk hash
+unchanged. Real Windows startup remains pending.
+
+Linux used the paired loader on partition 5. UID 1000 queried D-Bus and
+saved 4 MiB of random data. The systemd reboot and power-off paths each
+returned to the shutdown environment. The second boot verified the saved
+checksum. Both exits passed offline ext4 and NTFS flags checks with the
+active marker removed, original fstab intact and no changes outside the
+synthetic Windows partition.
+
+Eight refusals kept the full disk hash unchanged. They covered hibernation,
+an active session marker, a damaged completion marker, insufficient reserve,
+unclean ext4, different image UUID, missing image directory and changed GPT.
+
+On the GU604VI, original Mint was running from partition 5. Its GRUB
+configuration already sources custom.cfg. No such file existed before the
+trial. The 24217088-byte loader, custom.cfg and unsplit-menu.cfg were added
+only on partition 5. The menu files passed grub-script-check and readback.
+Original grub.cfg, grubenv, loader files on the ESP, firmware boot entries
+and Windows write counters were unchanged during staging. The new first
+menu waits for an explicit choice.
+
+09  GU604VI first writable boot
+
+Live inspection confirmed trial 09, the graphical X11 greeter and active
+D-Bus and LightDM. The running root and user home used /dev/loop0 ext4
+read-write. Its backing file was the paired 128 GiB mint.ext4 on Windows
+partition 3 mounted ntfs3 read-write. The ext4 UUID, completion and active
+markers and shutdown script matched. All other internal partitions were
+unmounted, read-only and reported zero sectors written.
+
+UID 1000 wrote a 1 MiB sample, flushed the file and both filesystems and
+matched a direct read against its SHA-256. Both the loop and partition 3
+recorded writes during this test. A private receipt outside the laptop
+holds the expected digest, filename and a hash of the first boot ID.
+The SanDisk was connected and unmounted.
+
+The two container failures on trial 09 predate migration. Eight previous
+boots from the original root UUID logged the same two container IDs and
+missing bind sources. Both containers were configured to restart unless
+stopped. Their shared Compose working directory and all five sources were
+absent in both roots. The original partition was unmounted and inspected
+read-only. No containers or project files were changed. This is separate
+from the nested OverlayFS errors seen in trial 08.
+
+09  GU604VI persistent reboot verified
+
+The owner reported a restart without a stop screen. The previous journal's
+boot ID matched the private receipt and the current boot ID differed. The
+previous journal recorded a systemd reboot and filesystem sync. Logging
+ended before the final shutdown hook. The new boot passed the active-marker
+and offline filesystem gates, reopened the same 128 GiB image read-write
+and matched the pinned shutdown hook. The saved 1 MiB sample matched its
+original SHA-256 on both ordinary and direct reads. Original Mint and all
+other non-host internal partitions reported zero sectors written.
+
+The kernel detected the SanDisk during startup. Read-only checks found
+the 08 loader on the SanDisk and the 09 loader on original Mint. The
+running 09 session proves persistence. A physical start with USB absent
+and a Windows round trip are still outstanding. NTFS3 again logged a
+link-count correction at mount. Check volume health in Windows.
+
+10  GU604VI Windows check after two writable Linux boots
+
+Photographs from the owner show that
+Windows started, C reported Healthy with its dirty bit clear, the active
+marker was absent, and Windows opened the 128 GiB image. The ext4 magic,
+clean state and journal recovery flag passed the limited header check.
+
+Read-only CHKDSK on the live Windows system volume reported an incorrect
+volume bitmap and exit code 3. This check requested no repair. The result
+requires confirmation. There is no pre-trial CHKDSK baseline establishing
+when this started. Do not infer that the earlier NTFS3 link-count message
+caused this report. The dirty bit alone cannot establish volume health.
+
+Follow-up enumeration of the confirmed and unverified NTFS corruption
+logs returned no records in either log.
+
+10  GU604VI Windows follow-up
+
+The Windows Application log confirmed the first bitmap report in event
+26212. The subsequent CHKDSK snapshot scan with /scan /forceofflinefix
+reported no problems and no further action required in event 26226.
+No offline repair was requested. The earlier result was not reproduced.
+Both logs remained empty and the dirty bit remained clear. The complete
+marker matched and the image opened with a clean ext4 header. No active
+marker was present. These checks do not verify all image contents.
+
+Windows reported 114259881984 bytes allocated for the sparse image.
+At that allocation the trial 09 free-space estimate is 68276228096 bytes.
+Windows free space fluctuated above and below that figure during servicing.
+Recheck available space at boot. No storage was manually reclaimed.
+
+11  Standalone GRUB candidate | 2026-12-21 | local build only
+
+Debian GRUB 2.12-9+deb13u4, QEMU 10.0.13, OVMF and KVM. Six Python
+unit tests passed across test_internal.py and test_standalone.py.
+The private bundle occupies 30,575,104 bytes before FAT overhead.
+All three files matched the private SHA256SUMS after transfer. The
+Mint loader compared byte-for-byte with the trial 09 handoff.
+
+Eleven synthetic starts exercised keyboard selection, the Microsoft
+path and Mint EFI test programs, original advanced GRUB fixture,
+USB mass storage and its one-time EFI program, and absent USB media.
+The four manual routes preserved the full disk digest. Changing five
+preferences, automatic timeout, remembered selection and hidden
+choices worked across starts. Reset restored the original disk digest.
+Malformed preferences forced manual choice. The loader refused a
+substituted Mint executable and a mismatched ESP partition identifier.
+
+The exact graphical candidate rendered menu.png and settings.png and
+launched the Microsoft-path test program on the paired-ID fixture.
+Selecting its real trial 09 Mint payload on unpaired QEMU hardware left
+a blank guest display. QEMU exited normally 90.67 seconds after selection,
+consistent with the 90 second stop delay. The disk digest was unchanged.
+The stop text was not visible, so the specific stop reason is unconfirmed.
+
+No laptop boot changes or reboot. Physical Windows and Mint handoff,
+the distribution's actual GRUB configuration, firmware setup and real
+USB support remain unverified for this build. Keep the original boot paths.
+
+11  GU604VI side-by-side EFI staging | 2026-12-21
+
+Completed pending Windows servicing before staging. The owner selected
+Windows again via the existing menu during servicing. Windows subsequently
+reported both packages installed, no pending reboot and build 26300.10251.
+AC present, Secure Boot off, Setup Mode on, Windows fully decrypted,
+hibernation file absent, dirty bit clear. Completion marker matched and
+the 128 GiB Mint image header appeared clean. No active session marker.
+The available space exceeded the trial guard by 7,438,868,480 bytes.
+
+The three new files under EFI/Unsplit on partition 1 matched the build
+hashes before copy, after flush and after remount. EFI free space changed
+from 188,633,088 to 158,048,256 bytes. Five prior EFI files retained their
+hashes, including Windows Boot Manager, Ubuntu shim, GRUB, Ubuntu GRUB
+configuration and the fallback application. Temporary mount and staging
+files removed. A previously unused firmware entry was created, checked
+and selected with BootNext. BootOrder matched the original at readback.
+The restart was requested with USB storage still detected by Windows.
+
+11  GU604VI first firmware launch
+
+The owner saw the graphical Unsplit menu and selected Restart. On return
+to Windows, BootCurrent identified Windows Boot Manager. BootNext was
+absent, the trial entry still existed and BootOrder matched the preflight
+value. The original default was intentionally retained. The owner reported
+a display issue. No migrated Mint handoff was attempted from this menu.
+
+11b  Display trial | GU604VI
+
+The owner's photo showed a black rectangle with a partial ROG logo over
+the lower menu. The exact cause is unknown. Trial 11b adds two clears and
+an interruptible two-second wait on graphical startup. The Mint payload,
+initial settings and both QEMU screenshots matched the trial 11 digests.
+Seven Python tests and eleven synthetic starts passed. The exact build
+reached the Windows test program and the real Mint payload on unpaired
+hardware exited after 90.7 seconds with the synthetic disk unchanged.
+
+The original three EFI/Unsplit files verified before and after staging
+the new manager as unsplit11b.efi. Five previous EFI boot files retained
+their hashes. BootNext targeted the new trial with unchanged BootOrder,
+then Windows restarted. USB storage was still detected before restart.
+
+11b  GU604VI physical boot through the new menu
+
+The owner confirmed the ROG rectangle disappeared from the menu and
+reported a separate black rectangle after selecting the Mint copy.
+SSH found kernel 7.0.0-44-generic, the expected trial 09 runtime marker,
+read-write ext4 on loop0 backed by mint.ext4, and read-write NTFS3 on
+partition 3. The graphical target, display manager and D-Bus were active.
+The shutdown hook matched the source hash. Ordinary and direct reads of
+the 1 MiB sample matched the private digest after the Windows round trip.
+All six non-host NVMe partitions were read-only with zero sectors written.
+A USB disk was detected. EFI runtime access is disabled by trial 09.
+The kernel logged the same NTFS3 link-count correction twice during
+startup. Retain the earlier Windows bitmap finding and retest NTFS health
+on the next normal return to Windows. No repair was attempted.
+
+11c  GRUB terminal transition | local QEMU comparison
+
+The owner reported a black rectangle between choosing Mint and startup.
+GRUB 2.12 draws console output inside a centered terminal by default.
+Trial 11c requests a borderless full-screen terminal and clears output
+before announcing the operating system. It retains 11b's pre-menu wait.
+The Mint image loader, initial settings, main menu and settings screenshot
+matched 11b byte for byte.
+
+Both candidates used the same 1280 by 800 OVMF setup, synthetic ESP and
+physical trial loader. After choosing Mint, 11b retained 522,060 menu
+background pixels in the first capture and 271,307 at one and four seconds.
+The last capture reproduced the original trial 11 VM screenshot exactly.
+11c had zero menu background pixels at all three points. All three frames
+were fully black. The startup text may be too brief to see. The guest
+exited after 90.7 seconds on unpaired hardware with unchanged disk hash.
+The Windows test application handoff, eight Python tests and eleven
+synthetic boots passed. No 11c files installed on the laptop.
+
+11c  GU604VI staging and one-time selection
+
+The active 11b session used the verified shutdown hook and a normal
+restart. Windows found no active session marker and a clean ext4 header.
+CHKDSK /scan /forceofflinefix exited 0 with no problems, no action needed
+and zero KB in bad sectors. Application event 26226 was recorded. The
+dirty bit was clear and both NTFS corruption logs had no records.
+This did not reproduce the prior bitmap warning or explain its cause.
+
+The new manager was copied separately as EFI/Unsplit/unsplit11c.efi.
+All five Unsplit files passed SHA-256 checks after remount. The Microsoft,
+Ubuntu and fallback files retained their previous digests. Free EFI space
+was 145,334,272 bytes. The temporary staging files and mount were removed.
+The one-time entry and BootNext read back correctly. The prior BootOrder
+was unchanged before the Windows restart.
+
+11c  GU604VI Mint handoff
+
+The owner reported the rectangle was gone and the Mint login appeared.
+The separate top-left "Starting Linux Mint" caption was visible.
+SSH confirmed kernel 7.0.0-44-generic and the writable ext4 loop root
+on NTFS3 partition 3. The display manager, D-Bus and graphical target
+were active with zero failed systemd units. The shutdown hook matched.
+The saved 1 MiB sample passed ordinary and direct checksum verification
+after the Windows round trip. All non-host NVMe partitions reported
+zero sectors written. USB storage was still attached. NTFS3 again logged
+two link-count corrections for the same inode after the clean Windows
+scan. This observation remains unresolved.
+
+11d and 11e  Caption removal and graphical handoff | local QEMU
+
+Trial 11d removed the direct Windows and Mint startup captions. The
+graphical preview passed the Windows-path stub and timed unpaired
+hardware stop with an unchanged synthetic disk. The prior menu, settings
+and early blank transition screenshots were identical.
+
+Trial 11e embeds two PNGs generated from handoff.svg at build time.
+The EFI manager is 6,500,352 bytes. The Mint executable, settings block
+and menu and settings captures matched 11c byte for byte. Nine host
+checks and twelve serial guest boots passed, including the original
+distribution fixture both with and without the trial 09 menu hook.
+The graphical binary reached the advanced Mint fixture with the hook
+absent and the Windows-path test application. The captured 1280x800
+Mint transition matched every RGB pixel of the generated artwork. The
+sample time is a lab observation delay only. The guest exited 90.7 s
+after selecting the real Mint loader on unpaired virtual hardware.
+Both graphical tests left the synthetic disk unchanged. These checks
+do not measure the splash duration on the ASUS or test a real Windows
+desktop. A plain black frame can precede the new splash.
+
+11e  GU604VI installation and retirement of the trial 09 menu
+
+After the owner booted original Mint using Linux (GRUB), SSH confirmed
+the root on partition 5, Ubuntu as BootCurrent, ESP on partition 1, AC
+power, Secure Boot disabled and Setup Mode enabled. NTFS flags were zero.
+A read-only check found a matching completion marker, no active marker
+or hibernation file, and a clean 128 GiB image header. The partition 3
+write counter remained at zero. This check does not explain the earlier
+NTFS3 link-count messages.
+
+Installed only EFI/Unsplit/unsplit11e.efi. The new file matched its build
+digest including a direct disk read. All ten prior ESP files checked,
+including Microsoft, Ubuntu, fallback and earlier Unsplit files. The
+verified new firmware entry was selected with BootNext. BootOrder was
+unchanged. EFI free space after the copy was 138,833,920 bytes.
+
+Moved the three trial 09 additions to /boot/.unsplit-09-retired/ on
+partition 5, disabling the custom.cfg hook first. All three active paths
+were absent and the archived files matched the build digests. Mint's
+grub.cfg and grubenv were byte-identical to the preflight files. The
+distribution menu passed grub-script-check and still contains the Mint,
+advanced options and Windows entries. The upload staging directory was
+removed. Original Mint was left running. A physical 11e boot and a boot
+through stock GRUB after removal are still pending.
+
+11e  GU604VI boot after retirement
+
+The owner reported about two seconds of the ROG rectangle before
+Unsplit and a successful boot into the migrated system. SSH confirmed
+the persistent trial marker, expected shutdown hook, writable loop root
+on the Mint image on NTFS partition 3, active GUI and D-Bus, zero failed
+units, and a matching direct read of the saved sample. Other internal
+partitions were read-only with zero sectors written. NTFS3 logged the
+same two link-count corrections. The ASUS ACPI BGRT reported a displayed
+graphic. It does not tell us when firmware last painted the display.
+EFI runtime services remain disabled in this session, so BootCurrent
+could not independently identify the exact EFI binary.
+
+11f  Immediate graphical startup | local QEMU only
+
+Removed the interruptible two-second wait and kept both clears. Nine
+host checks and twelve serial guest starts passed. Menu, settings, Mint
+handoff captures, settings block and Mint payload matched 11e exactly.
+The graphical Windows-path stub ran. The real Mint payload exited on
+unpaired hardware after 90.7 seconds with the synthetic disk unchanged.
+
+In six interleaved QEMU/KVM starts sampled every 100 ms from about
+0.25 s, the first frame matching menu.png appeared at 3.09, 3.09 and
+2.99 s for 11e and 0.98 s on each 11f start. The same frame was still
+visible 2.3 s later. Each start reached the advanced original Mint fixture
+and left its disk digest unchanged. OVMF does not reproduce an ASUS
+firmware repaint. A physical comparison is pending. No laptop changes.
+
+11f  GU604VI installation and one-time selection
+
+The owner requested installation and restart. The migrated Mint session
+had the expected shutdown hook. A normal restart reached original Mint on
+partition 5 through the stock Ubuntu entry with the temporary menu absent.
+The original grub.cfg was unchanged. GRUB's environment contained the
+saved entry for original Mint. All three archived files matched the trial
+09 checksums. NTFS flags were clear. Read-only checks found the matching
+completion marker, clean image header, no active marker and no hiberfile.
+
+Installed EFI/Unsplit/unsplit11f.efi separately. Its direct disk read
+matched the build. All eleven previous EFI files checked, including 11e,
+the shared Mint loader, settings, Microsoft, Ubuntu and fallback files.
+The EFI partition had 132,333,568 free bytes after installation. The
+temporary upload was removed. The new firmware entry and BootNext were
+verified with the permanent BootOrder unchanged. The Windows partition
+reported zero sectors written during this original Mint session. A second
+normal restart was requested for the one-time graphical test.
+
+11f  GU604VI display and STOP 09 shutdown
+
+The owner saw the ROG rectangle over the menu. Moving the selection
+cleared it. SSH found the writable loop root, active graphical target,
+display manager and D-Bus, no failed units and a matching direct read
+of the saved sample. The original shutdown hook matched. NTFS3 again
+reported two link-count corrections. Other internal partitions were
+read-only and reported zero sectors written.
+
+The owner restarted from the login screen and saw Closing Mint, followed
+by STOP 09 shutdown. The journal reached systemd-shutdown and ended before
+the return to the initramfs. The last successful hook command is unknown.
+The owner then started original Mint through Ubuntu. No further attempt
+to boot the copy was made.
+
+Offline inspection found zero NTFS volume flags, no hiberfile, matching
+completion and active09 markers, a matching image UUID, a clean ext4
+header and no journal recovery flag. e2fsck -fn passed all five stages
+with exit 0. The saved sample matched from a read-only, no-replay mount.
+All inspection mounts were released. Windows partition sectors written
+remained zero. These observations do not establish complete NTFS integrity
+or explain the stop. No repair or marker change. Writable trials paused.
+
+Local follow-up, no deployment
+
+The shutdown hook now reports the failing step and status. Ten isolated
+QEMU tests used the trial kernel and runtime. Clean shutdown with and
+without a child mount passed. Invalid loop, missing Windows mount,
+marker mismatch, escaped child mount, busy Mint root, UUID mismatch
+and simulated e2fsck status 4 stopped with the correct step and retained
+the marker. A busy Windows mount stopped after marker removal. The lab
+uses a synthetic guest setup and cannot identify the physical failure.
+
+A separate private GRUB source experiment repainted the current entry
+without blocking input. A 230 by 65 pixel rectangle drawn over a synthetic
+menu remained on 11f and cleared in the experiment. Both reached the
+advanced Mint fixture. QEMU reported a GLib timer warning at qtest
+teardown on both runs. No change to the installed manager or firmware.
+
+11g  Controlled recovery and diagnostic deployment | GU604VI
+
+Repacked the previously verified trial 09 payload. Kernel, command line,
+OS metadata, version and unpacked initramfs contents except the shutdown
+hook matched. The new manager uses stock GRUB and 11e display timing.
+Ten host checks, twelve serial boots and ten shutdown tests passed. The
+graphical preview matched the 11e menu, settings and Mint splash. Its
+Windows-path stub ran and the real diagnostic payload exited after 90.7 s
+on unpaired hardware with unchanged disk contents.
+
+In QEMU the original Mint NTFS-3G executable archived the simulated
+marker with the full synthetic image digest unchanged. Invalid marker,
+existing archive, wrong image UUID, absent marker, hibernation file and
+wrong session timestamp all stopped before the writable mount.
+
+Booted original Mint on partition 5. Checked AC, partition identities,
+firmware state and the twelve prior EFI files. Added unsplit11g.efi and
+mint-09b.efi, verified each with a direct read, and retained settings.env.
+EFI free space was 101,613,568 bytes. Temporary upload removed.
+
+Verified the session and completion markers, image size, timestamp and
+UUID, volume flags, sample digest, ext4 state and e2fsck -fn. The only
+requested change on Windows storage was a same-directory rename from
+active09 to stopped09-20261221-120205. The partition reported 56 sectors
+written during recovery. No filesystem repair. After closing and reopening
+read-only, the archive matched, active09 was absent, all five ext4 passes
+returned success and the saved sample matched again. NTFS flags were zero
+and the closed volume passed the read-write probe. Windows storage was
+unmounted. These checks do not establish complete NTFS integrity.
+
+The one-time 11g selection read back correctly with unchanged BootOrder.
+Original Mint remained running until the owner restarted.
+
+11g  Post-reboot checks | GU604VI | 2026-12-21
+
+The owner saw no further STOP 09. The migrated journal showed the image
+mounted read-write, graphical.target at 14.0 s and reboot.target at 27.8 s.
+The journal ends before the final shutdown hook. BootNext was consumed,
+BootOrder unchanged and original Mint running on partition 5. Both 11g
+and 09b passed direct disk readback. The journal does not identify the
+exact EFI binary used for that boot.
+
+The image mount count advanced from 8 to 9. The completion marker and
+archived marker matched, active09 was absent, and the saved sample digest
+matched. The image was clean with journal start 0. All five e2fsck -fn
+passes completed with exit 0. NTFS flags were zero and mountability
+probes passed. The Windows partition was left unmounted with zero sectors
+written during these checks.
+
+NTFS3 again logged two link-count corrections for inode 9300. The clock
+stepped during both migrated boots, so elapsed times above use the
+monotonic clock. Neither observation establishes the cause of STOP 09.
+This is one successful cycle. Full NTFS integrity remains unverified.
+
+11g and 11h  Additional shutdown runs 1 and 2 | GU604VI | 2026-12-21
+
+Both returned to original Mint without a reported STOP 09. Mount count
+advanced to 10 and 11. After each return, the archived marker matched,
+active09 was absent, the saved sample matched and e2fsck -fn exited 0.
+NTFS flags were clear and both mountability probes passed. No Windows
+sectors were written during the offline checks. NTFS3 again reported
+two link-count corrections at each startup.
+
+The owner saw a working external screen in Cinnamon. On both boots,
+LightDM saw HDMI as connected with no mode. The Intel and NVIDIA drivers
+were missing at the time of gpu-manager's initial checks. PRIME skipped
+offload setup. Enabling 3840x2160 at 60 Hz for the second greeter worked
+on both screens. A reversible per-machine service drop-in was added to
+the running copy and read back after shutdown. A separate HDMI link
+training warning accompanied a 240 Hz request during the first desktop
+session. The desktop layout and refresh settings were left alone.
+
+11h removed the wait and restored the selection after a simulated late
+write in QEMU. The owner saw the firmware logo flash twice and clear
+without menu input. Boot parameters showed 1280x720 in the trial versus
+2560x1600 in original Mint. Firmware reported the same logo offsets of
+960 and 620. Original Mint exposed a 640x360 boot logo. The measurements
+are consistent with cropping during a mode change.
+
+11i was a VM-only intermediate build. The first synthetic overlay used
+the wrong pixel stride for the 24-bit adapter. Correcting it put the
+overlay inside the intended menu region. That test and the separate
+virtio display test passed. The early timing and unchanged-selection
+optimization carried into 11j.
+
+11j  Automatic mode selection | QEMU
+
+The unmodified GRUB builds of normal, gfxmenu and gfxterm matched the
+Debian package before patching. Ten manager tests and three internal
+tests passed. A disposable EFI launcher set each starting graphics mode
+before launching the same manager. An early fixture omitted .rodata
+and fell through to the EFI shell. After fixing the launcher, 1024x768,
+1280x720, 1920x1080 and 2560x1600 were all preserved. The selection bars
+measured 29, 36, 50 and 79 pixels respectively. Each boot reached the
+original GRUB fixture and left the test disk unchanged.
+
+The 32-bit GOP overlay test restored the highlighted menu after a black
+rectangle and fourteen further writes. QEMU logged a GLib timer warning
+at qtest teardown. The advanced boot fixture passed. The separate virtio
+display and Windows loader stub passed. The real 09b payload stopped on
+unpaired hardware at 90.7 s with unchanged synthetic disk contents.
+
+11j  Third additional startup | GU604VI
+
+11i remained in the VM lab. Installed 11j in a separate EFI file,
+verified the digest by direct read and confirmed the earlier Unsplit,
+Microsoft and Ubuntu loaders were unchanged. The trial used BootNext.
+
+Linux boot parameters reported 2560x1600 at 32 bits per pixel, the
+same as original Mint. The owner saw the logo at its normal size and
+position. Animated letters still flashed over the menu before clearing.
+The automatic mode selection resolved the observed scaling problem.
+Repainting did not produce a flicker-free transition.
+
+The pre-start device wait returned 0. Mint detected both Intel and
+NVIDIA drivers, ran the PRIME setup script and activated 3840x2160 HDMI
+at 60 Hz alongside the internal panel before login. The owner confirmed
+both screens worked. No manual mode setting was used on this boot.
+
+11j  Third additional shutdown | GU604VI | 2026-12-21
+
+The owner reported no STOP 09. Original Mint returned on partition 5
+with no BootNext and unchanged BootOrder. A first verification script
+used the 11i reference for one of the 11j digest checks. The direct
+read and the corrected full verification matched 11j. The 11g, 11h
+and 09b files also matched. The GPU override was present in the image
+and absent in original Mint.
+
+Mount count 12. Clean ext4, journal start 0, e2fsck -fn exit 0. The
+archived marker and saved test file matched. No active marker remained.
+NTFS flags were clear and both mountability checks passed. The Windows
+partition was unmounted after verification with zero sectors written
+during this boot. The two NTFS3 link-count messages recurred in the
+migrated journal. The underlying cause of STOP 09 remains undetermined.
+
+Original Mint exposed a 640x360, 24-bit uncompressed BMP via ACPI BGRT.
+All 23,424 pixels in the outer 12-pixel border were RGB #000000. This
+describes the stored bitmap. The live animation was not captured.
+
+11k  Wait for a quiet logo | QEMU and GU604VI | 2026-12-21
+
+The private candidate uses the existing 09b Mint payload. All 12
+standalone and three internal unit tests passed. The EFI preview
+exercised the Windows stub and the unpaired Mint path. OVMF kept each
+of 2560x1600, 1920x1080, 1024x768 and 1280x720 and the original GRUB
+test entry worked in all four modes.
+
+A first synthetic logo was outside the area GRUB actually observed.
+It appeared to settle early. The revised fixture locates OVMF's actual
+BGRT rectangle or removes the table in the VM to exercise the centered
+fallback. It writes a changing pixel into the simulated framebuffer.
+A static screen was replaced after 0.35 s. With 0.9 s of movement the
+menu appeared after about 1.2 s on either path. A uniform dark border
+produced #080a12. Continuous changes hit the polling limit at about
+2.5 s. Pressing Down during the wait interrupted it at 0.17 s and
+selected Mint. The five runs reached the original GRUB stub and kept
+the test disk unchanged. QEMU emitted a GLib timer warning on qtest
+teardown. These tests cannot establish when real firmware stops drawing.
+
+Installed 11k separately, verified the on-disk contents and prior EFI
+files, and used BootNext without changing BootOrder. The owner reported
+that the animation finished and the menu appeared cleanly. The boot
+framebuffer was 2560x1600. The pre-start GPU wait succeeded. LightDM
+activated the internal panel at 240 Hz and 3840x2160 HDMI at 60 Hz.
+The migrated root was writable and original Mint was read-only.
+No observer timings or screenshots were collected from the laptop.
+
+The live system was running with no failed units or pending jobs.
+Bound PCI drivers matched original Mint. Both audio controllers, four
+video nodes, keyboard, touchpad, Bluetooth controller and Wi-Fi were
+present. No capture, playback or Bluetooth pairing was attempted.
+Two Docker containers failed to start because their bind sources were
+missing. The same containers and paths failed before migration.
+The earlier firmware metadata refresh failure was absent on this boot.
+Its timer was still scheduled despite the masked firmware service.
+
+The early clock was wrong. The trial subtracts 28800 seconds from the
+RTC reading. Mint then logged a second adjustment of 420 minutes for
+its local RTC setting. Early entries were about seven hours behind UTC.
+At about six seconds timesyncd restored a timestamp from the previous
+boot, still about 21 minutes behind. Network time synchronized at
+36.57 s. Offline operation and early file timestamps need investigation.
+No hardware clock, timezone or time service settings were changed.
+
+11k  Return to original Mint | GU604VI | 2026-12-21
+
+The owner reported no STOP 09. Original Mint returned with its usual
+boot order and no pending one-time boot. The last migrated boot ID
+matched the inspected session. No active marker remained. The archived
+marker, saved sample and GPU override passed their checks. Mount count
+13, clean ext4, journal start 0, e2fsck -fn exit 0. Windows was unmounted
+after the read-only check. The Windows partition write counter stayed
+at zero throughout this inspection in original Mint.
+
+The full PCI inventory with driver bindings matched between boots.
+USB interface classes and driver counts also matched. Original Mint
+reproduced the missing Docker paths. Its first Xorg process reported
+no screens and exited. A replacement process was running under LightDM.
+Original Mint also needed online time correction, starting about one
+hour ahead. Its clock behavior differed from the migrated root.
+
+Both NTFS3 link-count messages recurred. The original investigation
+misread ino=9300 as decimal and examined an unrelated ASUS diagnostic
+text file. See the 11M investigation below for the corrected record.
+No NTFS repairs were attempted.
+
+2026-12-21  Automatic migration verification and clock handoff (VM only)
+
+OVMF/KVM, synthetic USB and NVMe, pinned Mint kernel, minimal systemd
+userspace, no network. The emulated RTC stored UTC+8. The guest had
+LOCAL in adjtime and Asia/Jakarta zone data. The original observation
+was synthetic. This run did not update or boot a physical machine.
+
+trial_lab.py passed all 13 scenarios. Fresh copy, RAM overlay, repeat
+and replacement boots succeeded. A mismatched baseline stopped before
+writes. With the source package database removed, the copied files
+matched rsync but the offline verifier refused completion. The next
+boot refused the partial copy without changing either virtual disk.
+
+internal_lab.py created a fresh 08 seed and exercised the simulated
+Windows EFI and original GRUB routes. Both persistent boots passed
+the UTC check against the host boot interval with five seconds of
+tolerance. Neither guest journal showed a large startup clock jump.
+The seven-second test timer ran the packaged observer on both boots.
+The expected result was REVIEW REQUIRED with no NTP and synthetic
+device and service observations. The report verified the root handoff,
+file contents, metadata, links and running kernel. No reclaim permission.
+
+The UID 1000 write survived reboot with the same checksum. Both
+shutdowns left clean ext4, clear NTFS volume flags, no active marker
+and the original fstab in the image. Nine refusal runs, including an
+oversized evidence file, preserved the complete virtual disk hash.
+These measurements do not resolve the earlier physical NTFS warnings.
+
+2026-12-21  Per-installation clock policy (VM only, supersedes fixed offset)
+
+New 08 and 09 builds read the selected root's clock configuration.
+All 13 USB regression scenarios passed with a UTC hardware clock and
+a Kathmandu display zone. The two persistent boots shared one loader
+and an emulated UTC+8 RTC. Changing only the synthetic copy's timezone
+from Singapore to Jakarta made its second boot start one hour ahead.
+The read-only repeat with systemd alone reproduced that difference.
+This is the expected behavior of the mismatched settings on the ASUS.
+Both shutdowns passed offline ext4 and marker checks. All ten persistent
+refusal cases, including missing local zone data, preserved the disk hash.
+
+clock_lab.py compared the early clock with the systemd-only path under
+OVMF/KVM in January and July 2030. Both paths met the startup time
+bound with New York local RTC offsets of -300 and -240 minutes. Both
+missing-zone controls stopped before any virtual disk writes. The
+isolated policy reader also matched Python zoneinfo for January and July
+across all 485 installed zones. No network time service was available.
+
+These were synthetic boots with the pinned Mint kernel and a minimal
+Debian systemd fixture. The fixture omits desktop services including
+logind. Clock tests do not qualify desktop services or the physical RTC.
+
+11L  Mint clock policy | GU604VI preflight and one-time setup | 2026-12-21
+
+Rebuilt the paired persistent UKI with the clock helper and automatic
+observer. Compared the extracted initramfs with 11k. The kernel,
+modules, boot arguments, pairing profile and shutdown hook matched.
+The GRUB memory disk changed only in the Mint filename and its digest
+record. Menu, settings and handoff PNGs matched the 11k QEMU captures
+byte for byte. The Windows test application started. The actual Mint
+payload stopped on unpaired OVMF hardware after 90.8 seconds. The
+synthetic disk hash stayed unchanged.
+
+Original Mint reported LOCAL and Asia/Jakarta. The hardware clock read
+about eight hours ahead of UTC. Checked the existing 128 GiB image using
+read-only loops and ntfs-3g with recovery disabled. NTFS flags zero,
+no hibernation file or session marker, 13157 MiB host reserve margin.
+Mount count 13, clean ext4, journal start 0, full e2fsck -fn passed.
+Kernel and Jakarta zone data matched original Mint. The copy predates
+the offline evidence collector. The Windows partition write and discard
+sector counters did not change. Temporary mounts and loop devices closed.
+
+Installed mint-09c.efi and unsplit11l.efi under EFI/Unsplit alongside
+the previous versions. Readback matched for both new files and 15
+existing files including settings, Microsoft Boot Manager and Mint's
+shim and GRUB. About 48 MiB remained free. Set BootNext to the new
+entry only, retaining the boot order with original Mint first.
+
+11L  Live Mint clock and boot observer | GU604VI | 2026-12-22
+
+The running observer, timer, service and shutdown hook matched the
+11L UKI. The writable ext4 root was the 128 GiB image on NTFS.
+The original Mint partition and ESP were read-only. The live session
+marker matched the completion token. This was a running system check.
+
+Estimated early wall-clock offsets relative to synchronized time
+were +3576.9 seconds in original Mint and +3576.2 seconds in 11L.
+Both used LOCAL and Asia/Jakarta. The RTC read about UTC+8.
+The old seven-hour backward shift did not recur. Network time
+corrected the remaining offset at 36.7 seconds on 11L, compared with
+38.7 seconds in original Mint. Offline time remains about an hour fast.
+
+The timer started at 125.02 seconds. Collection exited 0. The boot
+ID matched. The handoff and protection observations passed, all nine
+monitored services were active and there were no failed units.
+Status readback was REVIEW REQUIRED. This older image lacks pre-boot
+measurements. The observer flagged the time step, two NTFS3 link-count
+messages for inode 9300 and two Docker failures due to missing mount
+paths. The GPU wait succeeded. LightDM logged a RANDR provider error
+before Xorg set HDMI to 3840x2160. XRandR listed two active monitors.
+No physical display confirmation or shutdown check in this observation.
+
+11M  NTFS3 junction investigation | GU604VI and synthetic NVMe | 2026-12-22
+
+11L logged the same link-count warning at 3.490 and 5.420 seconds.
+NTFS3 reports the record number in hexadecimal. Read-only inspection
+of record 0x9300 (37632 decimal) found a stored count of one, a Win32
+name Documents and Settings and a DOS alias DOCUME~1. Both active root
+index entries matched the record and sequence. The junction targeted
+C:\Users. The observations do not establish which count Windows expects
+or whether the driver persisted a change. No NTFS metadata was repaired.
+
+Reproduced under KVM with the pinned 7.0.0-44-generic kernel and
+a synthetic junction with the same name and count pattern. On both
+read-only and writable NTFS3 mounts, the direct probe produced no
+new warning. A subsequent ls -1A of the same root added one warning
+per mount. A lowercase lookup with nocase missed a mixed-case test
+file. The new helper checks every ASCII spelling directly, including
+on the second mount. Non-ENOENT lookup failures block startup.
+
+The 08 and 09 OVMF labs passed with the junction fixture enabled.
+Each refused hiberfil.sys and HibERfIL.sYs. Persistent user data
+survived reboot and both shutdowns closed NTFS and ext4 cleanly.
+Reinserting the directory listing into separate test builds caused
+both suites to fail on the warning, with lab console loglevel 5.
+The normal observer still flags this warning.
+
+Built the paired 11M candidate. Kernel, modules, pairing, arguments
+and shutdown matched 11k. The three GRUB preview images matched 11k
+byte for byte. The Windows test application started. The physical
+Mint payload refused unpaired virtual hardware after 90.8 seconds.
+The synthetic disk digest remained unchanged.
+
+After returning from 11L to original Mint, the paired disk layout,
+AC power and boot order matched. Independent read-only loops with
+ntfs-3g recovery disabled found clear NTFS flags, no hibernation file,
+no active marker and 13157 MiB of headroom above the reserve. The
+128 GiB ext4 image was clean, mount count 14, journal start 0.
+Full e2fsck -fn passed twice. Opening the read-only outer loop added
+one write request per run with zero sectors written or discarded.
+All temporary mounts and loops were closed. This checks the previous
+shutdown.
+
+From original Mint, installed mint-09d.efi and unsplit11m.efi on the
+existing ESP and verified both digests. All 17 earlier files checked,
+including settings, previous Unsplit builds, Windows Boot Manager,
+Mint shim and GRUB, remained unchanged. BootNext selected the new
+entry for one boot. All previous firmware entries and the permanent
+order remained intact. The ESP had 16.7 MiB free after installation.
+Retain a verified backup before retiring any earlier test files.
+
+11M  Physical startup check | GU604VI | 2026-12-22
+
+Verified the menu and Mint payload against the 11M build. The embedded
+init matched the source. The live hibernation helper, profile, shutdown
+hook and observer matched the payload byte for byte. The paired 128 GiB
+ext4 image mounted read-write on NTFS3. All six other internal partitions,
+including original Mint and the ESP, were read-only.
+
+Both kernel journals covered startup from time zero. The previous 11L
+boot logged two NTFS3 link-count warnings, at 3.490 and 5.420 seconds.
+11M logged none through the live check. No ext4 warnings or I/O errors
+appeared. The automatic check started at 125.36 seconds, exited zero
+and recorded zero storage events. The boot digest matched. The handoff
+and protection checks passed. All nine monitored services were active
+with no failed units. XRandR reported active internal and HDMI outputs.
+
+The overall verdict remained REVIEW REQUIRED. The clock stepped before
+synchronization and two containers failed to start with the same missing
+mount paths as on 11L. This image predates the offline baseline.
+
+11M  Physical shutdown check | GU604VI | 2026-12-22
+
+After restarting into original Mint, the saved trial journal showed
+the shutdown and reboot targets, followed by journal closure. No NTFS3
+link-count warnings, ext4 warnings or I/O errors appeared in that boot.
+The final shutdown hook runs after journal closure. The checks below
+verify the resulting disk state independently of the console output.
+
+Read-only loops with NTFS recovery and ext4 journal replay disabled
+found clear NTFS volume flags, the expected completion marker, no
+active session marker and no hibernation file. The root index still
+matched both names of junction 0x9300. The stored count remained one
+and the target was still C:\Users. These checks cover specific NTFS
+metadata. A full Windows volume check was outside this run.
+
+The paired 128 GiB ext4 image was clean with mount count 15 and journal
+start zero. All five passes of e2fsck -fn completed successfully.
+Windows had 13157 MiB above the trial reserve. The inspection wrote
+and discarded zero sectors on Windows. All temporary mounts and loops
+closed. The 19 checked EFI files and earlier firmware entries matched.
+BootNext was consumed and original Mint remained first in BootOrder.

@@ -1,0 +1,67 @@
+Unsplit | Disposable QEMU/KVM | 2026-12-20
+Two separate end-to-end invocations, from verified Windows media to the
+last Windows boot. The first ran on the initial TPM research snapshot.
+The second used the integrated source with shared capacity enabled.
+The original alpha archive is separate. No physical PC was used.
+
+Windows 11 Enterprise LTSC Evaluation, Audit Mode, used-space encryption.
+Ubuntu 6.8.0-31 generic and low-latency kernels, two Alpine 3.22.8 roots.
+OVMF, disposable Secure Boot trust, swtpm 2.0, no Windows filter driver.
+Hashes below identify random 1 MiB test files. No secret material.
+The first "xa" or "xb" on a PASS line identifies the boot image.
+The second identifies the installation. "upgrade" runs B's kernel on A.
+
+[lab.py --tpm]
+Starting setup
+Starting enroll
+Starting windows
+PASS Windows without external key
+Starting seal
+PASS enrollment, startup key drive removed
+Starting refuse
+PASS Secure Boot accepted the independent image, unlock refused
+Starting auto0
+PASS xa xa 6.8.0-31-generic a0309acdee17db713b928e180000a21029da0e41f425c76c9dd242db1a4e0ef6
+Starting auto1
+PASS xb xb 6.8.0-31-lowlatency db0f2b707fbb36cdf9f719dd0deb090a88559d13c8f982f9f6616364b022b9ec
+Starting auto2
+PASS upgrade xa 6.8.0-31-lowlatency a0309acdee17db713b928e180000a21029da0e41f425c76c9dd242db1a4e0ef6
+Starting auto3
+PASS xb xb 6.8.0-31-lowlatency db0f2b707fbb36cdf9f719dd0deb090a88559d13c8f982f9f6616364b022b9ec
+Starting auto4
+PASS xa xa 6.8.0-31-generic a0309acdee17db713b928e180000a21029da0e41f425c76c9dd242db1a4e0ef6
+Starting return
+PASS Windows saw all five handoffs without external key
+
+[lab.py --tpm --shared]
+Two 80 GiB logical roots, one encrypted 80 GiB virtual disk.
+The shared lines show NTFS free KiB, ext4 free KiB and requested margin.
+After NTFS come free KiB before write, after write and after deletion/trim.
+Sectors are the sparse file's allocated 512-byte units at those times.
+Each session wrote 32 MiB. The outer volume was far from full.
+Starting setup
+Starting enroll
+Starting windows
+PASS Windows without external key
+Starting seal
+PASS enrollment, startup key drive removed
+Starting refuse
+PASS Secure Boot accepted the independent image, unlock refused
+Starting auto0
+PASS shared KiB 71258892 70997536 262144 NTFS 71257768 71224952 71257668 sectors 33440 99072 33640
+PASS xa xa 6.8.0-31-generic b1b28920eee21a2c4008482285399f30a09535807b720be7f27747b95c61c22f
+Starting auto1
+PASS shared KiB 71242056 70980700 262144 NTFS 71240932 71208116 71240832 sectors 33432 99064 33632
+PASS xb xb 6.8.0-31-lowlatency 4a109a76b4f8cb1f9d53f0efe574b5f3befe714cab5bb934b5747a51ca2d12d6
+Starting auto2
+PASS shared KiB 71239992 70978260 262144 NTFS 71239992 71207192 71239924 sectors 35320 100920 35456
+PASS upgrade xa 6.8.0-31-lowlatency b1b28920eee21a2c4008482285399f30a09535807b720be7f27747b95c61c22f
+Starting auto3
+PASS shared KiB 71239096 70977364 262144 NTFS 71239096 71206296 71239028 sectors 35312 100912 35448
+PASS xb xb 6.8.0-31-lowlatency 4a109a76b4f8cb1f9d53f0efe574b5f3befe714cab5bb934b5747a51ca2d12d6
+Starting auto4
+PASS shared KiB 71238200 70976468 262144 NTFS 71238200 71205400 71238132 sectors 37112 102712 37248
+PASS xa xa 6.8.0-31-generic b1b28920eee21a2c4008482285399f30a09535807b720be7f27747b95c61c22f
+Starting return
+PASS Windows sparse images and read-only CHKDSK
+PASS Windows saw all five handoffs without external key

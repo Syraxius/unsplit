@@ -1,0 +1,108 @@
+# Sourced by the signed Mint UKI. No migration or activation.
+check_secure_pair() {
+    [ "$reclaimed" = 1 ] && [ "$(field "$win" PART_ENTRY_UUID)" = "$(cat /bound-part)" ] &&
+        [ "$(field /dev/nvme0n1p1 PART_ENTRY_UUID)" = "$(cat /bound-esp)" ] ||
+        stop "The Windows or system partition has changed."
+}
+
+check_mint_request() {
+    for file in "$dest"/stop09-*; do
+        [ ! -e "$file" ] && [ ! -L "$file" ] || stop "Review the previous shutdown in Windows."
+    done
+    [ -f /mint-build ] || return 0
+    for file in "$dest/closed" "$dest/mint-request"; do
+        [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c %h "$file")" = 1 ] &&
+            [ "$(stat -c %s "$file")" -le 256 ] || stop "Missing Windows boot request or receipt."
+    done
+    request="$dest/mint-request"
+    build=$(cat /mint-build)
+    echo "$build" | grep -Eq '^[a-f0-9]{32}$' || stop "Wrong Mint build."
+    prior=$(/bin/sha256sum "$dest/closed" | cut -d' ' -f1)
+    nonce=$(cut -d' ' -f4 "$request")
+    echo "$nonce" | grep -Eq '^[a-f0-9]{32}$' || stop "Invalid Windows request."
+    [ "${#nonce}" = 32 ] && [ "$nonce" != 00000000000000000000000000000000 ] ||
+        stop "Invalid Windows request."
+    printf 'Mint-2 %s %s %s %s\n' "$new_uuid" "$build" "$nonce" "$prior" |
+        /bin/cmp -s - "$request" || stop "Request does not match this build or previous shutdown."
+    if [ ! -e "$dir/mint-request" ]; then cp "$request" "$dir/mint-request"; fi
+    /bin/cmp -s "$dir/mint-request" "$request" || stop "Windows request changed."
+}
+
+consume_mint_request() {
+    [ -f /mint-build ] || return 0
+    check_mint_request
+    rm "$dest/mint-request" "$dest/closed"
+    /bin/sync -f "$host"
+}
+
+# A failed mount move may already have changed the namespace. Consult
+# mountinfo and restore /proc before inspecting the other child mounts.
+unwind_mint() {
+    if [ -n "$handoff" ]; then
+        if [ ! -r /proc/self/mounts ]; then
+            /bin/mount -n --no-canonicalize --move "$handoff/proc" /proc || return 1
+        fi
+        for child in dev sys run; do
+            if mounted "$handoff/$child"; then
+                /bin/mount -n --no-canonicalize --move "$handoff/$child" "/$child" || return 1
+            fi
+        done
+        if mounted "$handoff/root"; then
+            /bin/mount -n --no-canonicalize --move "$handoff/root" /newroot || return 1
+        fi
+    fi
+    [ -r /proc/self/mounts ] || return 1
+    if [ "${gpu_binding:-0}" = 1 ]; then gpu_detach || return 1; fi
+    for path in "${guard:-}" /newroot/etc/fstab /newroot; do
+        if [ -n "$path" ] && mounted "$path"; then /bin/umount -n "$path" || return 1; fi
+    done
+    if [ -n "$loop" ]; then
+        backing=/sys/class/block/${loop##*/}/loop/backing_file
+        if [ -e "$backing" ]; then /bin/losetup -d "$loop" || return 1; fi
+        [ ! -e "$backing" ] || return 1
+        loop=
+    fi
+    if mounted "$host"; then
+        /bin/sync -f "$host" || return 1
+        /bin/umount -n "$host" || return 1
+    fi
+    if [ -n "${physical:-}" ]; then
+        mint_lock || return 1
+    elif [ -b "$win" ]; then
+        /bin/blockdev --setro "$win" || return 1
+    fi
+}
+handoff=
+secure_stop() {
+    trap - EXIT
+    set +e
+    echo "Unsplit stopped during $phase. Keep power connected."
+    until unwind_mint; do echo "Waiting for storage cleanup."; sleep 5; done
+    echo "After shutdown, start Windows Boot Manager."
+    sleep 15
+    poweroff -f
+    while :; do sleep 60; done
+}
+trap secure_stop EXIT
+
+[ "$lab" = 0 ] && [ "$reuse_only" = 1 ] || stop "Unexpected boot profile."
+step "Verifying Secure Boot and kernel lockdown"
+/bin/mount -n -t securityfs securityfs /sys/kernel/security
+grep -Eq '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown ||
+    stop "Kernel lockdown is missing."
+/bin/umount -n /sys/kernel/security
+dmesg >/tmp/early-log
+grep -Fq 'secureboot: Secure boot enabled' /tmp/early-log || stop "Secure Boot is inactive."
+grep -Fq 'Kernel is locked down from EFI Secure Boot' /tmp/early-log ||
+    stop "Firmware enforcement could not be confirmed."
+# A readiness check for this paired DKMS driver. Only the kernel's
+# mandatory signature verification can authorize loading a module.
+driver_id=$(cat /bound-driver)
+echo "$driver_id" | grep -Eq '^[0-9a-f]{40}$' || stop "Invalid driver identity."
+grep -F "integrity: Loaded X.509 cert '" /tmp/early-log | grep -F ": $driver_id'" >/dev/null ||
+    stop "Mint did not load the NVIDIA signing key. Check MOK enrollment."
+rm /tmp/early-log
+[ "$(cat /sys/module/module/parameters/sig_enforce)" = Y ] || stop "Signed drivers are required."
+/bin/mount -n -t efivarfs -o ro,nosuid,nodev,noexec efivarfs /sys/firmware/efi/efivars
+grep -q '^efivarfs /sys/firmware/efi/efivars efivarfs ro,' /proc/mounts ||
+    stop "EFI variables must be read-only."

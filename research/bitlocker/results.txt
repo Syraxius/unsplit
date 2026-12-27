@@ -1,0 +1,153 @@
+Unsplit | Disposable Secure Boot and BitLocker experiment | 2026-12-20
+QEMU/KVM q35, OVMF Secure Boot, Microsoft keys and disposable UKI certificate
+swtpm 2.0 interface, virtual 80 GiB SATA disk, no Unsplit Windows driver
+Windows 11 Enterprise LTSC Evaluation, 26100.1742, Audit Mode, English x64
+Ubuntu 6.8.0-31 kernels, cryptsetup 2.7.0, two Alpine 3.22.8 x86_64 roots
+
+Selected guest output from the first disk. Provisioning included manual
+Initialize-Tpm in the guest. Final successful Linux boots follow fixes to
+the module list and filesystem tool selection. Each root has its own
+256 MiB sparse image on the same encrypted Windows volume. Hashes below
+identify random 1 MiB test files. No credentials or protector IDs included.
+
+[Windows, external startup key detached]
+SecureBoot True
+TpmPresent TpmReady TpmEnabled TpmActivated
+      True     True       True         True
+    Conversion Status:    Used Space Only Encrypted
+    Percentage Encrypted: 100.0%
+    Encryption Method:    XTS-AES 128
+    Protection Status:    Protection On
+    Key Protectors:
+        TPM
+        External Key
+PASS windows
+
+[Signed Linux, no key]
+PASS Linux Secure Boot
+START slot=xa
+REFUSE no external key, Windows volume not opened
+
+[Signed Linux, key present, boot a1]
+PASS Linux Secure Boot
+START slot=xa
+PASS authorized BitLocker open
+Pass 5: Checking group summary information
+/dev/loop0 / ext4 rw,relatime 0 0
+/dev/dm-0 /host ntfs3 rw,nosuid,nodev,noexec,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+PASS root=xa kernel=6.8.0-31-generic Alpine=3.22.8
+5cadd174fe780bf8fcbf2fe6c48770703725f209ca74105cc85e6b3d94e8b4a6  /keep
+Pass 5: Checking group summary information
+PASS encrypted shutdown
+
+[Signed Linux, key present, boot b1]
+PASS Linux Secure Boot
+START slot=xb
+PASS authorized BitLocker open
+Pass 5: Checking group summary information
+/dev/loop0 / ext4 rw,relatime 0 0
+/dev/dm-0 /host ntfs3 rw,nosuid,nodev,noexec,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+PASS root=xb kernel=6.8.0-31-lowlatency Alpine=3.22.8
+4e3c68828edfcf073efeedf496930d04708a558bfe04ca0b968ebf8ab6ef425b  /keep
+Pass 5: Checking group summary information
+PASS encrypted shutdown
+
+[Signed Linux, key present, boot a2]
+PASS Linux Secure Boot
+START slot=xa
+PASS authorized BitLocker open
+Pass 5: Checking group summary information
+/dev/loop0 / ext4 rw,relatime 0 0
+/dev/dm-0 /host ntfs3 rw,nosuid,nodev,noexec,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+/keep: OK
+PASS root=xa kernel=6.8.0-31-generic Alpine=3.22.8
+5cadd174fe780bf8fcbf2fe6c48770703725f209ca74105cc85e6b3d94e8b4a6  /keep
+Pass 5: Checking group summary information
+PASS encrypted shutdown
+
+[Signed Linux, key present, boot b2]
+PASS Linux Secure Boot
+START slot=xb
+PASS authorized BitLocker open
+Pass 5: Checking group summary information
+/dev/loop0 / ext4 rw,relatime 0 0
+/dev/dm-0 /host ntfs3 rw,nosuid,nodev,noexec,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+/keep: OK
+PASS root=xb kernel=6.8.0-31-lowlatency Alpine=3.22.8
+4e3c68828edfcf073efeedf496930d04708a558bfe04ca0b968ebf8ab6ef425b  /keep
+Pass 5: Checking group summary information
+PASS encrypted shutdown
+
+[Windows after four Linux sessions, external startup key detached]
+SecureBoot True
+TpmPresent TpmReady TpmEnabled TpmActivated
+      True     True       True         True
+    Conversion Status:    Used Space Only Encrypted
+    Percentage Encrypted: 100.0%
+    Encryption Method:    XTS-AES 128
+    Protection Status:    Protection On
+    Key Protectors:
+        TPM
+        External Key
+Linux checked xa
+Linux checked xb
+Linux checked xa
+Linux checked xb
+PASS windows
+
+[Manual checks on an additional Windows boot without the external key]
+Read-only CHKDSK C: completed in 19.23 seconds.
+Windows has scanned the file system and found no problems.
+No further action is required.
+
+Selected PowerShell output from C:\Unsplit
+Name           Length          Attributes
+xa-root.img 268435456 Archive, SparseFile
+xb-root.img 268435456 Archive, SparseFile
+An unused xa.img from the initial filesystem tool failure also remained
+on this first disposable disk. Neither successful root used that file.
+
+[Fresh disk with a new TPM, automated guest provisioning]
+The build ran in a private extracted Ubuntu environment. The VM runner
+used a separate unprivileged KVM container. The signed images were built
+with a pre-generated disposable lab certificate and the matching virtual
+firmware template. The updated Linux boot media was staged during
+Windows setup, before any Linux boot. No guest keyboard input was used.
+The earlier fixture without automatic TPM initialization had stopped
+before enrollment. This new deployment includes the initialization step.
+
+PASS virtual TPM owned
+PASS startup key
+Starting setup
+Starting enroll
+Starting windows
+PASS Windows without external key
+Starting deny
+PASS Linux without external key refused
+Starting linux0
+PASS xa 6.8.0-31-generic 83f0005051aa787761de93b7c502e67388dc1aac8d1f741be687251895a70ccb
+Starting linux1
+PASS xb 6.8.0-31-lowlatency 4d842783ae089e4a44c197bc430322517ad9d11acae5cefba7f21434e2cad2bc
+Starting linux2
+PASS xa 6.8.0-31-generic 83f0005051aa787761de93b7c502e67388dc1aac8d1f741be687251895a70ccb
+Starting linux3
+PASS xb 6.8.0-31-lowlatency 4d842783ae089e4a44c197bc430322517ad9d11acae5cefba7f21434e2cad2bc
+Starting return
+PASS Windows saw all four handoffs without external key
+
+[Fresh disk, final Windows report]
+SecureBoot True
+TpmPresent TpmReady TpmEnabled TpmActivated
+      True     True       True         True
+    Conversion Status:    Used Space Only Encrypted
+    Percentage Encrypted: 100.0%
+    Encryption Method:    XTS-AES 128
+    Protection Status:    Protection On
+    Key Protectors:
+        TPM
+        External Key
+Linux checked xa
+Linux checked xb
+Linux checked xa
+Linux checked xb
+PASS windows

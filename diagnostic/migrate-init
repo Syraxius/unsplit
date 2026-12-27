@@ -1,0 +1,97 @@
+# Sourced by internal-init only in the paired migration build. Never overwrite
+# an existing directory, including a previous interrupted migration.
+arm="$dest.arm"
+approval() {
+    /bin/trial-hibernation "$host" || stop "Windows is hibernated."
+    if [ "$lab" = 0 ]; then
+        [ -d "$host/Windows/System32" ] && [ -d "$host/Users" ] || stop "Windows not found."
+    fi
+    [ ! -e "$dest" ] && [ ! -L "$dest" ] || stop "Destination already exists."
+    [ -f "$arm" ] && [ ! -L "$arm" ] && [ "$(stat -c '%s:%h' "$arm")" = 75:1 ] ||
+        stop "No Windows migration approval."
+    issued=$(cut -d' ' -f2 "$arm")
+    echo "$issued" | grep -Eq '^[1-9][0-9]{9}$' || stop "Invalid approval time."
+    printf '%s %s' "$token" "$issued" | /bin/cmp -s - "$arm" || stop "Wrong approval."
+    free=$(/bin/df -B1 --output=avail "$host" | tail -1)
+    missing=$((reserve+cap-free))
+    [ "$missing" -le 0 ] || stop "Free another $(((missing+1048575)/1048576)) MiB on Windows."
+}
+step "Checking approval and original Mint. No disk writes yet."
+approval
+/bin/dumpe2fs -h "$mint" >/tmp/super 2>/dev/null
+grep -Eq '^Filesystem state:[[:space:]]+clean$' /tmp/super || stop "Unclean original."
+if grep -qw needs_recovery /tmp/super; then stop "Original requires journal recovery."; fi
+/bin/e2fsck -fn "$mint" || stop "Original Mint needs offline inspection."
+/bin/mount -n -t ext4 -o ro,noload,noatime,nodev,nosuid,noexec "$mint" /src
+/bin/trial-clock /src || stop "Cannot read original Mint clock."
+clock_initialized=1
+age=$(($(date +%s)-issued))
+[ "$age" -ge -300 ] && [ "$age" -le 86400 ] || stop "Approval expired or clock mismatch."
+[ "$(stat -c '%a:%u:%g' /src)" = 755:0:0 ] && [ -f /src/sbin/init ] &&
+    [ -f /src/usr/lib/systemd/systemd ] && [ -d "/src/usr/lib/modules/$release" ] ||
+    stop "Unsupported root."
+grep -qx 'ID=linuxmint' /src/usr/lib/os-release
+grep -qx 'VERSION_ID="22.3"' /src/usr/lib/os-release
+[ "$(/bin/sha256sum "/src/boot/vmlinuz-$release" | cut -d' ' -f1)" = "$(cat /kernel.sha256)" ] ||
+    stop "Mint kernel has changed."
+awk '!/^[[:space:]]*#/ && NF { if ($2=="/" && $3=="ext4") r++; else if ($2=="/boot/efi" && $3=="vfat") e++; else bad=1 }
+    END { exit bad || r!=1 || e!=1 }' /src/etc/fstab || stop "Unexpected mounts."
+[ ! -s /src/etc/crypttab ] || stop "Encrypted mounts unsupported."
+used=$(/bin/df -B1 --output=used /src | tail -1)
+[ "$used" -lt "$((cap*9/10))" ] || stop "Original Mint exceeds the copy limit."
+/bin/umount -n "$host"
+on_ac
+step "Creating the new Mint image on Windows. Keep AC connected."
+/bin/blockdev --setrw "$win"
+/bin/ntfs-3g.probe --readwrite "$win" || stop "Windows is unsafe for writing."
+/bin/mount -n -t ntfs3 -o rw,sparse,noexec,nosuid,nodev,noatime "$win" "$host"
+approval
+mkdir "$dest"
+mv "$arm" "$dest/approved"
+/bin/sync -f "$host"
+(set -C; : >"$img")
+/bin/truncate -s "$cap" "$img"
+/bin/mke2fs -q -t ext4 -F -U "$new_uuid" -b 4096 -m 1 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$img"
+loop=$(/bin/losetup -f --show "$img")
+check_uuid
+/bin/mount -n -t ext4 -o rw,nodev,nosuid,noexec,noatime "$loop" /newroot
+step "Copying Mint, applications and home"
+/bin/rsync -aHAXxS --modify-window=-1 --numeric-ids --info=progress2 --no-inc-recursive /src/ /newroot/ ||
+    stop "Copy failed. Original Mint retained."
+/bin/sync -f /newroot
+/bin/umount -n /newroot
+/bin/losetup -d "$loop"
+loop=
+/bin/sync -f "$host"
+step "Reopening and comparing both filesystems read-only"
+loop=$(/bin/losetup -r -f --show "$img")
+check_uuid
+/bin/e2fsck -fn "$loop" || stop "Copy filesystem check failed."
+/bin/mount -n -t ext4 -o ro,noload,noatime,nodev,nosuid,noexec "$loop" /newroot
+/bin/rsync -aHAXxnc --modify-window=-1 --numeric-ids --delete --itemize-changes /src/ /newroot/ >/tmp/changes ||
+    stop "Checksum comparison failed."
+[ ! -s /tmp/changes ] || stop "Tree differences found."
+step "Checking file contents, metadata and hard links"
+dd if="$mint" bs=4096 count=1 2>/dev/null | /bin/sha256sum | cut -d' ' -f1 >/tmp/source-header
+/bin/busybox env -i PYTHONHOME=/verify LC_ALL=C PATH=/bin \
+    /verify/lib/ld-linux-x86-64.so.2 --library-path /verify/lib \
+    /verify/python -sSB /verify/check.pyz trees "$(field "$mint" UUID)" "$new_uuid" ||
+    stop "Independent tree comparison failed."
+/bin/umount -n /newroot
+/bin/losetup -d "$loop"
+loop=
+/bin/umount -n /src
+(set -C; cat /tmp/trees.json >"$dest/trees.json")
+(set -C; cat /tmp/source-header >"$dest/source-header")
+/bin/sync -f "$host"
+/bin/cmp -s /tmp/trees.json "$dest/trees.json"
+/bin/cmp -s /tmp/source-header "$dest/source-header"
+[ "$(/bin/df -B1 --output=avail "$host" | tail -1)" -ge "$reserve" ] || stop "Host reserve lost."
+on_ac
+(set -C; cat /tmp/complete >"$dest/complete")
+/bin/sync -f "$host"
+/bin/umount -n "$host"
+/bin/ntfs-3g.probe --readwrite "$win"
+/bin/blockdev --setro "$win"
+step "Copy verified. Starting the first persistent boot."
+/bin/mount -n -t ntfs3 -o ro,noexec,nosuid,nodev,noatime "$win" "$host"

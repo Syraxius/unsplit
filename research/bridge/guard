@@ -1,0 +1,55 @@
+# Experimental in-place budgeting. Shared by the pressure and encrypted desktop guests.
+[ "$$" = 1 ] && [ "$0" = /init ] && [ -f /capacity ] || exit 1
+
+# Keep a physically allocated emergency file on NTFS. An interrupted creation
+# is never counted as free space or silently repaired.
+emergency() {
+    file=/host/Unsplit/emergency
+    test ! -L "$file" && test ! -L "$file.new" || return 1
+    test ! -e "$file.new" || return 1
+    if ! test -e "$file"; then
+        test "$(free_kib /host)" -gt 393216 || return 1
+        dd if=/dev/urandom of="$file.new" bs=1M count=64 conv=fsync 2>/dev/null || return 1
+        test "$(stat -c %b "$file.new")" -ge 131072 || return 1
+        mv "$file.new" "$file" || return 1
+        sync
+    fi
+    test -f "$file" && test "$(stat -c %h:%s "$file")" = 1:67108864 &&
+        test "$(stat -c %b "$file")" -ge 131072
+}
+
+guard_space() {
+    emergency || return 1
+    reserve=/linux/.unsplit-reserve
+    test ! -L "$reserve" || return 1
+    if test -e "$reserve"; then
+        test -f "$reserve" && test "$(stat -c %h "$reserve")" = 1 || return 1
+    else
+        (set -C; umask 077; : >"$reserve") || return 1
+    fi
+    sync
+    fstrim -m "${trim_min:-0}" /linux || return 1
+    sync
+    outer=$(free_kib /host)
+    test "$outer" -gt 327680 || return 1
+    inner=$(free_kib /linux)
+    old=$(stat -c %s "$reserve")
+    test $((old % 4096)) -eq 0 && test "$old" -le 85899345920 || return 1
+    # Reconcile the previous extent in place. Never unlink a working reserve.
+    target=$((old + (inner + 262144 - outer) * 1024))
+    if test "$target" -lt 0; then target=0; fi
+    target=$(((target + 4095) / 4096 * 4096))
+    if test "$target" -gt 0; then fallocate -l "$target" "$reserve" || return 1; fi
+    if test "$target" -lt "$old"; then truncate -s "$target" "$reserve" || return 1; fi
+    chmod 000 "$reserve" || return 1
+    sync
+    test "$(stat -c %s "$reserve")" = "$target" || return 1
+    test $(( $(stat -c %b "$reserve") * 512 )) -ge "$target" || return 1
+    outer=$(free_kib /host)
+    inner=$(free_kib /linux)
+    test "$inner" -ge 65536 && test $((outer - inner)) -ge 253952 || return 1
+    mount --bind "$reserve" "$reserve" || return 1
+    mount -o remount,bind,ro "$reserve" "$reserve" || return 1
+    grep -q ' /linux/.unsplit-reserve .* ro,' /proc/mounts || return 1
+    echo "GUARD ntfs=$outer ext4=$inner emergency=65536 old=$old target=$target"
+}

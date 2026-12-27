@@ -1,0 +1,72 @@
+# Only sourced from the signed, paired qualification UKI. Only the TPM-sealed
+# form of the supplied BitLocker credential may be published on this PC.
+[ "$$" = 1 ] && [ "$phase" = unlock ] && [ -c /dev/tpmrm0 ] || exit 1
+[ -s /.extra/tpm2-pcr-signature.json ] && [ -s /.extra/tpm2-pcr-public-key.pem ] || exit 1
+want_esp=$(cat /bound-esp)
+esp=
+for record in "$parent"/*/partition; do
+    [ -f "$record" ] || continue
+    device=/dev/$(basename "$(dirname "$record")")
+    [ "$(field "$device" PART_ENTRY_UUID || :)" = "$want_esp" ] || continue
+    [ -z "$esp" ] && [ "$(field "$device" PART_ENTRY_TYPE)" = c12a7328-f81f-11d2-ba4b-00a0c93ec93b ] || exit 1
+    esp=$device
+done
+[ -b "$esp" ] && [ "$(/bin/blockdev --getro "$esp")" = 1 ] && [ "$(field "$esp" TYPE)" = vfat ] || exit 1
+mkdir /run/esp
+loc=/run/esp/EFI/Unsplit-$token
+blob=$loc/startup.cred
+mount_esp() {
+    /bin/mount -n -t vfat -o "$1,nodev,nosuid,noexec,umask=077,iocharset=iso8859-1" "$esp" /run/esp
+    [ -s "$loc/linux.efi" ] && [ -s "$loc/grubx64.efi" ] && [ -s "$loc/shimx64.efi" ] || exit 1
+}
+. /pcr-phase
+release_key() {
+    /bin/systemd-creds decrypt --name="unsplit-$token" --tpm2-device=/dev/tpmrm0 \
+        --tpm2-signature=/.extra/tpm2-pcr-signature.json /run/secret/sealed -
+}
+mount_esp ro
+enroll=no
+[ ! -e "$blob.new" ] || stop "Incomplete startup key enrollment. Return to Windows."
+if [ -e "$blob" ]; then
+    [ -f "$blob" ] && [ -s "$blob" ] && [ "$(stat -c %s "$blob")" -le 131072 ] || exit 1
+    cp "$blob" /run/secret/sealed
+else
+    enroll=yes
+fi
+/bin/umount -n /run/esp
+measure enter-initrd
+if [ "$enroll" = yes ]; then
+    read_external
+    /bin/systemd-creds encrypt --name="unsplit-$token" --with-key=tpm2-with-public-key \
+        --tpm2-device=/dev/tpmrm0 --tpm2-pcrs=7+12+13 \
+        --tpm2-public-key=/.extra/tpm2-pcr-public-key.pem --tpm2-public-key-pcrs=11 \
+        - /run/secret/sealed </run/secret/startup
+    release_key | /bin/cmp -s - /run/secret/startup
+else
+    release_key >/run/secret/startup
+    [ -s /run/secret/startup ] || exit 1
+    step "TPM unlocked the startup credential."
+fi
+measure leave-initrd
+if release_key >/dev/null 2>/dev/null; then stop "Unexpected late TPM release."; fi
+step "Early unlock window closed."
+
+publish_credential() {
+    # Enrollment cannot touch the ESP until the read-only Windows, request
+    # and Linux checks pass. Never replace an existing or incomplete blob.
+    [ "$(field "$esp" PART_ENTRY_UUID)" = "$want_esp" ] || exit 1
+    /bin/blockdev --setrw "$esp"
+    mount_esp rw
+    [ ! -e "$blob" ] && [ ! -e "$blob.new" ] || exit 1
+    (set -C; cat /run/secret/sealed >"$blob.new")
+    /bin/sync -f /run/esp
+    /bin/cmp -s "$blob.new" /run/secret/sealed
+    mv "$blob.new" "$blob"
+    /bin/sync -f /run/esp
+    /bin/umount -n /run/esp
+    /bin/blockdev --setro "$esp"
+    mount_esp ro
+    /bin/cmp -s "$blob" /run/secret/sealed
+    /bin/umount -n /run/esp
+    step "TPM enrollment verified."
+}

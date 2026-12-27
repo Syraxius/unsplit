@@ -1,0 +1,117 @@
+6.8.0-31-generic
+Library version:   1.02.185 (2022-05-18)
+Driver version:    4.48.0
+=== A. Fresh thin volumes
+0 2097152 thin-pool 0 426/4096 875/16384 - rw no_discard_passdown queue_if_no_space - 1024
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1              1048572      5720   1042852   1% /win
+/dev/dm-2               996780        24    980372   0% /lin
+=== A. Added 128 MiB to NTFS
+0 2097152 thin-pool 0 435/4096 2941/16384 - rw no_discard_passdown queue_if_no_space - 1024
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1              1048572    137916    910656  13% /win
+/dev/dm-2               996780        24    980372   0% /lin
+=== A. Added 64 MiB to ext4
+0 2097152 thin-pool 0 440/4096 3965/16384 - rw no_discard_passdown queue_if_no_space - 1024
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1              1048572    137916    910656  13% /win
+/dev/dm-2               996780     65560    914836   7% /lin
+=== A. Deleted ext4 data before trim
+0 2097152 thin-pool 0 440/4096 3965/16384 - rw no_discard_passdown queue_if_no_space - 1024
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1              1048572    137916    910656  13% /win
+/dev/dm-2               996780        24    980372   0% /lin
+/lin: 1020678144 bytes trimmed
+=== A. Trimmed ext4
+0 2097152 thin-pool 0 435/4096 2940/16384 - rw no_discard_passdown queue_if_no_space - 1024
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1              1048572    137916    910656  13% /win
+/dev/dm-2               996780        24    980372   0% /lin
+/win: 1066725376 bytes trimmed
+=== A. Deleted NTFS data and trimmed
+0 2097152 thin-pool 0 426/4096 892/16384 - rw no_discard_passdown queue_if_no_space - 1024
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/dm-1              1048572      6844   1041728   1% /win
+/dev/dm-2               996780        24    980372   0% /lin
+e2fsck 1.47.0 (5-Feb-2023)
+Pass 1: Checking inodes, blocks, and sizes
+Pass 2: Checking directory structure
+Pass 3: Checking directory connectivity
+Pass 4: Checking reference counts
+Pass 5: Checking group summary information
+/dev/dm-2: 11/65536 files (0.0% non-contiguous), 12955/262144 blocks
+/lin: 295309312 bytes trimmed
+Requesting 41268 KiB of unwritten ext4 extents
+=== B. Adjusted ext4 reservation
+NTFS allocation for linux.img in 512-byte blocks: 4656
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/loop0              262140      5216    256924   2% /win
+/dev/loop1              290460     43340    240568  15% /lin
+e2fsck 1.47.0 (5-Feb-2023)
+Pass 1: Checking inodes, blocks, and sizes
+Pass 2: Checking directory structure
+Pass 3: Checking directory connectivity
+Pass 4: Checking reference counts
+Pass 5: Checking group summary information
+/dev/loop1: 13/81936 files (0.0% non-contiguous), 20140/81920 blocks
+=== B. After writing to NTFS with ext4 offline
+NTFS allocation for linux.img in 512-byte blocks: 4656
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/loop0              262140    137312    124828  52% /win
+/dev/loop1              290460     43340    240568  15% /lin
+/lin: 295309312 bytes trimmed
+Requesting 173424 KiB of unwritten ext4 extents
+=== B. Adjusted ext4 reservation
+NTFS allocation for linux.img in 512-byte blocks: 4800
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/loop0              262140    137384    124756  52% /win
+/dev/loop1              290460    175496    108412  62% /lin
+=== B. Added 64 MiB to ext4
+NTFS allocation for linux.img in 512-byte blocks: 135944
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/loop0              262140    202956     59184  77% /win
+/dev/loop1              290460    241032     42876  85% /lin
+/lin: 0 bytes trimmed
+=== B. Removed 64 MiB and trimmed
+NTFS allocation for linux.img in 512-byte blocks: 4936
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/loop0              262140    137452    124688  52% /win
+/dev/loop1              290460    175496    108412  62% /lin
+dd: error writing '/lin/filler': No space left on device
+=== B. ext4 filled
+NTFS allocation for linux.img in 512-byte blocks: 221832
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/loop0              262140    245900     16240  94% /win
+/dev/loop1              290460    283904         4 100% /lin
+/lin/keep: OK
+/win/keep: OK
+e2fsck 1.47.0 (5-Feb-2023)
+Pass 1: Checking inodes, blocks, and sizes
+Pass 2: Checking directory structure
+Pass 3: Checking directory connectivity
+Pass 4: Checking reference counts
+Pass 5: Checking group summary information
+/dev/loop1: 13/81936 files (0.0% non-contiguous), 53179/81920 blocks
+=== B. After deleting on NTFS with ext4 offline
+NTFS allocation for linux.img in 512-byte blocks: 5088
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/loop0              262140      6456    255684   2% /win
+/dev/loop1              290460    175496    108412  62% /lin
+/lin: 228200448 bytes trimmed
+Requesting 42576 KiB of unwritten ext4 extents
+=== B. Adjusted ext4 reservation
+NTFS allocation for linux.img in 512-byte blocks: 5232
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/loop0              262140      6528    255612   2% /win
+/dev/loop1              290460     44648    239260  16% /lin
+/lin/keep: OK
+/win/keep: OK
+e2fsck 1.47.0 (5-Feb-2023)
+Pass 1: Checking inodes, blocks, and sizes
+Pass 2: Checking directory structure
+Pass 3: Checking directory connectivity
+Pass 4: Checking reference counts
+Pass 5: Checking group summary information
+/dev/loop1: 13/81936 files (0.0% non-contiguous), 20467/81920 blocks
+Lab passed
+[   10.050568] reboot: Power down

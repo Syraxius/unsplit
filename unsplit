@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Unsplit management preview. All write operations use isolated lab files."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from manager.plan import linux_report, load, plan, require
+from manager import equivalence
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    equivalence.add_commands(commands)
+    commands.add_parser("inspect", help="read Linux layout and space counters")
+    p = commands.add_parser("plan", help="compare local Linux and Windows reports")
+    p.add_argument("--linux", type=Path)
+    p.add_argument("--windows", type=Path)
+    p = commands.add_parser("visit", help="verify checks 06 and 07 against this Mint installation")
+    p.add_argument("--usb", type=Path, required=True, help="read-only SanDisk mount")
+    p.add_argument("--reference", type=Path, required=True, help="private pre-boot reference JSON")
+    for name in ("install", "migrate", "status", "verify", "recover", "uninstall"):
+        p = commands.add_parser(name, help=f"{name} in the private QEMU lab")
+        p.add_argument("--lab", type=Path, required=True, help="private VM directory")
+        if name == "install":
+            for arg in ("iso", "alpine", "mint", "ubuntu"):
+                p.add_argument(arg, type=Path)
+        if name == "migrate":
+            p.add_argument("mint", type=Path)
+        if name == "recover":
+            p.add_argument("--rollback", action="store_true", help="select a verified predecessor")
+        if name == "uninstall":
+            p.add_argument("--confirm", required=True, help="current generation ID")
+    p = commands.add_parser("reclaim", help="rehearse on a synthetic seven-partition disk")
+    p.add_argument("--rehearse", action="store_true", required=True)
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        if args.action == "equivalence":
+            result = equivalence.run(args)
+            if getattr(args, "text", False):
+                print(equivalence.display(result))
+                return 2 if result["blockers"] else 0
+        elif args.action == "inspect":
+            result = linux_report()
+        elif args.action == "plan":
+            result = plan(load(args.linux) if args.linux else linux_report(),
+                          load(args.windows) if args.windows else None)
+        else:
+            require(os.geteuid() != 0, "use an ordinary account")
+            if args.action == "visit":
+                from manager.visit import verify_visit
+                result = verify_visit(args.usb, load(args.reference))
+            elif args.action == "reclaim":
+                from manager.reclaim import rehearsal
+                result = rehearsal()
+            else:
+                from manager.machine import transaction
+                result = transaction(args)
+        print(json.dumps(result, sort_keys=True, indent=2))
+        return 2 if result.get("blockers") else 0
+    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        print("Stopped:", reason, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

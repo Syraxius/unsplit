@@ -1,0 +1,151 @@
+#!/bin/sh
+# PID 1 in the private read-only diagnostic root only.
+set -eu
+export PATH=/usr/bin:/usr/sbin DISPLAY=:0 HOME=/run LC_ALL=C
+[ "$$" = 1 ] && [ -x /run/finish ] && [ -f /run/phase ] || exit 1
+finish() {
+    set +e
+    if [ -n "${server:-}" ]; then
+        kill "$server" 2>/dev/null
+        wait "$server" 2>/dev/null
+    fi
+    if [ -n "${log:-}" ]; then kill "$log"; wait "$log" 2>/dev/null; fi
+    if [ -c /dev/ttyS0 ]; then
+        if [ ! -f /run/verified ]; then tail -60 /tmp/Xorg.log >/dev/ttyS0; fi
+        if [ ! -f /run/verified ]; then cat /tmp/session.log /tmp/user.log >/dev/ttyS0; fi
+    fi
+    for p in /var/lib/xkb /tmp /dev/pts /dev/shm; do
+        if grep -q " $p " /proc/mounts; then umount "$p" || rm -f /run/verified; fi
+    done
+    exec /run/finish
+}
+trap finish EXIT
+grep -q '^/dev/loop2 / ext4 ro,' /proc/mounts
+grep -q '^ID=ubuntu$' /etc/os-release
+[ ! -e /sys/block/nvme0n1 ]
+phase=$(cat /run/phase)
+case "$phase" in
+    A) grep -q '^/dev/loop1 /home ext4 rw,' /proc/mounts
+       if [ ! -f /etc/shared-space ]; then chown 1000:1000 /home; fi ;;
+    B) grep -q '^/dev/loop1 /home ext4 ro,' /proc/mounts
+       grep -q '^/dev/loop0 /run/outer ntfs3 ro,' /proc/mounts
+       grep -q '^/dev/paired /run/usb vfat ro,' /proc/mounts ;;
+    *) exit 1 ;;
+esac
+# Only the firmware framebuffer, VT, pty, random and keyboard nodes.
+umask 022
+mkdir /dev/pts /dev/input /dev/shm
+mount -t devpts -o nosuid,noexec,ptmxmode=0666,mode=0620 devpts /dev/pts
+ln -s pts/ptmx /dev/ptmx
+mount -t tmpfs -o nosuid,nodev,noexec,size=32m,mode=1777 tmpfs /dev/shm
+mount -t tmpfs -o nosuid,nodev,noexec,size=128m,mode=1777 tmpfs /tmp
+mount -t tmpfs -o nosuid,nodev,noexec,size=8m tmpfs /var/lib/xkb
+mknod /dev/tty c 5 0
+mknod /dev/zero c 1 5
+mknod /dev/random c 1 8
+chmod 666 /dev/tty /dev/null /dev/zero
+chmod 444 /dev/urandom /dev/random
+for i in 0 1 2 7; do mknod "/dev/tty$i" c 4 "$i"; done
+[ "$(cat /sys/class/graphics/fb0/dev)" = 29:0 ]
+mkdir /dev/dri
+for card in /sys/class/drm/card[0-9]; do
+    [ -f "$card/dev" ] || continue
+    [ "$(readlink -f "$card/device/driver")" = /sys/bus/platform/drivers/simple-framebuffer ] || exit 1
+    [ "$(cat "$card/dev")" = 226:0 ] || continue
+    mknod /dev/dri/card0 c 226 0
+done
+[ -c /dev/dri/card0 ]
+mkdir /tmp/studio /tmp/runtime /tmp/.X11-unix /tmp/.ICE-unix
+chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix
+chown 1000:1000 /tmp/studio /tmp/runtime
+chmod 700 /tmp/studio /tmp/runtime
+dbus-uuidgen >/run/machine-id
+syslogd -n -O /run/messages &
+log=$!
+cat >/run/xorg.conf <<'XORG'
+Section "ServerFlags"
+ Option "AutoAddDevices" "false"
+ Option "AutoAddGPU" "false"
+ Option "AllowMouseOpenFail" "true"
+ Option "DontVTSwitch" "true"
+EndSection
+Section "Device"
+ Identifier "Firmware"
+ Driver "modesetting"
+ Option "kmsdev" "/dev/dri/card0"
+ Option "AccelMethod" "none"
+ Option "ShadowFB" "true"
+EndSection
+Section "Screen"
+ Identifier "Panel"
+ Device "Firmware"
+EndSection
+XORG
+# Xorg here has no udev. Include every AT or USB event interface with
+# all three top-row number keys (bits 2, 3, 4 of the last key word).
+at=0
+usb=0
+cat >>/run/xorg.conf <<'LAYOUT'
+Section "ServerLayout"
+ Identifier "Unsplit"
+ Screen "Panel"
+LAYOUT
+for event in /sys/class/input/event*; do
+    [ -r "$event/device/capabilities/key" ] || continue
+    case "$(cat "$event/device/capabilities/key")" in
+        *[13579bdf][cdef]) ;;
+        *) continue ;;
+    esac
+    index=$((at+usb))
+    case "$(cat "$event/device/id/bustype")" in
+        0011) at=$((at+1)) ;;
+        0003) usb=$((usb+1)) ;;
+        *) continue ;;
+    esac
+    [ "$index" -lt 9 ]
+    numbers=$(cat "$event/dev")
+    [ "${numbers%:*}" = 13 ]
+    mknod "/dev/input/keys$index" c 13 "${numbers#*:}"
+    role=SendCoreEvents
+    if [ "$index" = 0 ]; then role=CoreKeyboard; fi
+    echo " InputDevice \"Keyboard$index\" \"$role\"" >>/run/xorg.conf
+    cat >>/run/inputs <<KEYS
+Section "InputDevice"
+ Identifier "Keyboard$index"
+ Driver "evdev"
+ Option "Device" "/dev/input/keys$index"
+ Option "XkbLayout" "us"
+EndSection
+KEYS
+done
+echo EndSection >>/run/xorg.conf
+if [ -f /run/inputs ]; then cat /run/inputs >>/run/xorg.conf; fi
+printf '%s%s' "$at" "$usb" >/run/keyboards
+/usr/lib/xorg/Xorg :0 vt1 -config /run/xorg.conf -logfile /tmp/Xorg.log -nolisten tcp -noreset -extension GLX >/tmp/session.log 2>&1 &
+server=$!
+n=0
+until xdpyinfo >/dev/null 2>&1; do
+    kill -0 "$server" && [ "$n" -lt 20 ] || exit 1
+    sleep 1
+    n=$((n+1))
+done
+if [ -c /dev/ttyS0 ]; then echo "  X server ready" >/dev/ttyS0; fi
+chmod 711 /run
+chmod 444 /run/phase
+export HOME=/tmp/studio XDG_RUNTIME_DIR=/tmp/runtime USER=studio LOGNAME=studio
+/usr/bin/timeout -k 3 110 /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
+    dbus-run-session -- /usr/bin/session >>/tmp/user.log 2>&1
+kill -0 "$server"
+if [ -f /etc/shared-space ]; then
+    grep -q 'Workload selected' /run/messages
+    [ "$phase" = A ] && [ "$(wc -c </tmp/studio/ready)" = 2 ] || exit 1
+    mode=$(cat /tmp/studio/ready)
+    case "$mode" in K[123]|T1) printf %s "$mode" >/run/verified ;; *) exit 1 ;; esac
+    exit 0
+fi
+grep -q 'Wallpaper verified' /run/messages
+mode=$(cat /tmp/studio/ready)
+case "$phase$mode" in AK|AT|BD) printf %s "$mode" >/run/selection ;; *) exit 1 ;; esac
+sum=$(sha256sum /home/sample)
+[ "${sum%% *}" = "$(cat /home/sample.sha)" ]
+printf %s "${sum%% *}" >/run/verified

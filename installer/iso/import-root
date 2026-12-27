@@ -1,0 +1,48 @@
+# Sourced by deploy-init inside the private copy VM, before formatting vda.
+phase=source
+[ "$$" = 1 ] && [ "$source" = vdb ] || exit 1
+[ "$(cat /sys/block/vdb/serial)" = UNSPLIT-SOURCE ]
+[ "$(cat /sys/block/vdb/ro)" = 1 ]
+[ "$(/bin/blkid -p -s PTTYPE -o value /dev/vdb)" = gpt ]
+rootdev=
+esp=
+swap=
+for partition in /sys/block/vdb/vdb*/partition; do
+    [ -f "$partition" ]
+    part=/dev/vdb$(cat "$partition")
+    [ -b "$part" ]
+    fs=$(/bin/blkid -p -s TYPE -o value "$part")
+    guid=$(/bin/blkid -p -s PART_ENTRY_TYPE -o value "$part")
+    case "$guid:$fs" in
+        0fc63daf-8483-4772-8e79-3d69d8477de4:ext4|4f68bce3-e8cd-4db1-96e7-fbcaf984b709:ext4)
+            [ -z "$rootdev" ]
+            rootdev=$part ;;
+        c12a7328-f81f-11d2-ba4b-00a0c93ec93b:vfat)
+            [ -z "$esp" ]
+            esp=$part ;;
+        0657fd6d-a4ab-43c4-84e5-0933c84b4f4f:swap)
+            [ -z "$swap" ]
+            swap=$part ;;
+        *) echo "Unsupported source partition $part ($fs)"; exit 1 ;;
+    esac
+done
+[ -n "$rootdev" ] && [ -n "$esp" ] || exit 1
+echo 'UNSPLIT-DEVICES one blank virtio target and a read-only installed disk'
+phase=source-check
+/bin/e2fsck -fn "$rootdev"
+rootid=$(/bin/blkid -p -s UUID -o value "$rootdev")
+espid=$(/bin/blkid -p -s UUID -o value "$esp")
+swapid=
+if [ -n "$swap" ]; then swapid=$(/bin/blkid -p -s UUID -o value "$swap"); fi
+/bin/mount -t ext4 -o ro,noload,noexec,nodev,nosuid "$rootdev" /base
+[ -f /base/etc/fstab ] && [ ! -L /base/etc/fstab ] || exit 1
+awk -v root="$rootid" -v esp="$espid" -v swap="$swapid" '
+    !NF || $1 ~ /^#/ {next}
+    $2 == "/" && $1 == "UUID=" root && $3=="ext4" {n++; next}
+    $2 == "/boot/efi" && $1 == "UUID=" esp && $3=="vfat" {e++; next}
+    $3 == "swap" && swap != "" && $1 == "UUID=" swap {s++; next}
+    $1 == "/dev/sr0" && $2 == "/media/cdrom0" && $3 == "udf,iso9660" && $4 == "user,noauto" {next}
+    {bad=1}
+    END {exit bad || n!=1 || e!=1 || s>1}
+' /base/etc/fstab
+echo 'UNSPLIT-IMPORT one checked ext4 root, firmware and swap excluded'

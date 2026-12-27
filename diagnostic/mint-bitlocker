@@ -1,0 +1,64 @@
+# Loaded only in the signed, request-bound Mint session. The original token
+# names the directory on NTFS. The measured build ID names the EFI slot.
+mint_unlock() {
+    local token part parent
+    [ -f /secure-mint ] && [ -f /session-nvidia ] && [ -f /protected-tpm ] &&
+        [ -f /pcr-runtime ] && [ "$reclaimed" = 1 ] || exit 1
+    token=$(cat /mint-build)
+    echo "$token" | grep -Eq '^[0-9a-f]{32}$'
+    grep -Eq '^[0-9a-f]{4}-[0-9a-f]{4}$' /key-volume ||
+        grep -Eq '^recovery-[0-9a-f]{32}$' /key-volume
+    part=$(field "$win" PART_ENTRY_UUID)
+    parent=$(dirname "$(readlink -f "/sys/class/block/${win##*/}")")
+    [ "$(field "$win" PART_ENTRY_TYPE)" = ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 ] &&
+        [ "$(/bin/blockdev --getro "$win")" = 1 ] || exit 1
+    step "Unlocking Windows for read-only checks"
+    phase=unlock
+    . /protected-host
+    open_host ro
+    [ "$mapped" = unsplit-host ] || exit 1
+}
+
+# No Windows write or credential publication until after the offline image,
+# request, kernel, initramfs, driver, clock and capacity checks have passed.
+mint_reopen() {
+    [ "$mapped" = unsplit-host ] && [ -f "$dir/mint-request" ] &&
+        [ "$(/bin/blockdev --getro "$physical")" = 1 ] || exit 1
+    if [ "$enroll" = yes ]; then
+        # A removed EFI credential must not turn an ordinary restart into
+        # authorization to enroll another TPM. Only the first receipt can.
+        initial=$(printf '%s\n' "$new_uuid" | /bin/sha256sum | cut -d' ' -f1)
+        [ "$(cut -d' ' -f5 "$dir/mint-request")" = "$initial" ] ||
+            stop "Missing TPM credential for a previous session. Return to Windows."
+    fi
+    DM_DISABLE_UDEV=1 /bin/cryptsetup close "$mapped"
+    mapped=
+    [ ! -e "/sys/class/block/${win##*/}" ] || exit 1
+    if [ "$enroll" = yes ]; then
+        phase=enroll
+        publish_credential
+    fi
+    phase="open protected Windows storage"
+    open_host rw
+    if mounted /run/secret || mounted /run/key || mounted /run/esp; then exit 1; fi
+    echo "$win" >"$dir/host-device"
+    echo "$physical" >"$dir/encrypted-device"
+}
+
+# Called by the signed session's EXIT handler after detaching all consumers.
+# A partial open can create a map even if cryptsetup itself reports failure.
+mint_lock() {
+    local path node
+    for path in /run/key /run/secret /run/esp; do
+        if mounted "$path"; then /bin/umount -n "$path" || return 1; fi
+    done
+    /bin/blockdev --setro /dev/nvme0n1p1 || return 1
+    for node in /sys/class/block/dm-*; do
+        [ -e "$node/slaves/${physical##*/}" ] || continue
+        [ "$(cat "$node/dm/name")" = unsplit-host ] || return 1
+        DM_DISABLE_UDEV=1 /bin/cryptsetup close unsplit-host || return 1
+        [ ! -e "$node" ] || return 1
+    done
+    /bin/blockdev --setro "$physical" || return 1
+    [ "$(/bin/blockdev --getro "$physical")" = 1 ]
+}

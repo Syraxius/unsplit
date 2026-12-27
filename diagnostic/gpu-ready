@@ -1,0 +1,25 @@
+#!/bin/sh
+# Runs in the real Mint root before gpu-manager makes a one-shot PRIME decision.
+# Enumerate display-class PCI devices each boot. No card numbers, connector
+# names, EDID, output positions or refresh rates are assumed.
+set -eu
+n=0
+while [ "$n" -lt 50 ]; do
+    waiting=0
+    for pci in /sys/bus/pci/devices/*; do
+        [ -r "$pci/class" ] || continue
+        case "$(cat "$pci/class")" in 0x030000|0x030200|0x038000) ;; *) continue ;; esac
+        ready=0
+        for card in "$pci"/drm/card[0-9]*; do
+            [ -e "$card/dev" ] && [ -c "/dev/dri/${card##*/}" ] || continue
+            [ -L "$pci/driver" ] || continue
+            ready=1
+        done
+        if [ "$ready" = 0 ]; then waiting=$((waiting+1)); fi
+    done
+    [ "$waiting" -ne 0 ] || break
+    sleep 0.2
+    n=$((n+1))
+done
+printf 'PCI display check, polls=%s unresolved=%s\n' "$n" "$waiting" >/run/unsplit-gpu-status
+exit 0

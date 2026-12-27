@@ -1,0 +1,177 @@
+Unsplit VM recovery and installation | QEMU 8.2.2 KVM | x86-64 UEFI | 80 GiB view
+Selected output from two independent disposable workspaces. Both used the
+pinned Windows 11 Enterprise LTSC Evaluation image in Audit Mode and Alpine.
+Media preparation ran separately from KVM deployment. The single-command
+installation path and graphical GTK frontend were not exercised end to end.
+The Windows desktop report printed by PE describes the last Windows boot.
+
+A. Installation and three forced guest exits
+
+Each SIGKILL targeted QEMU on a separate private copy. The markers follow
+reservation removal, a flushed 32 MiB write before a second write, and
+deletion plus trim. Scheduling determines the precise instant of each kill.
+The host re-verified the original checkpoint and discarded each working copy.
+The next checked Linux boot read the same sentinel as the installation.
+This tests whole-session rollback. It does not test host power loss or
+preservation of changes made in an interrupted guest.
+
+Starting desktop
+PASS installed Windows desktop acknowledged this boot
+Starting linux-install
+PASS clean handoff Windows to Linstall
+Pass 5: Checking group summary information
+Linstall reservation_KiB=12680656 target_KiB=52024 gap_KiB=51220
+6.8.0-31-generic
+3.22.8
+/dev/loop0 / ext4 rw,relatime,discard 0 0
+/dev/dm-1 /host ntfs3 rw,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+Linstall start ntfs_KiB=70623568 ext4_KiB=70572396 image_sectors=31304
+/keep: OK
+SENTINEL ffd69412f0a394d11f7578e7e42246cad536e76ec63cda85926b7abe7ea2e39d
+/keep: OK
+Pass 5: Checking group summary information
+PASS Linux install
+Starting maintenance
+Microsoft Windows [Version 10.0.26100.1742]
+before ntfs_bytes=72224452608 image_bytes=0
+Running CHKDSK in read-only mode.
+Windows has scanned the file system and found no problems.
+DONE maintenance
+Revision 1  profile=dual  active=gen-d7a82cac857602dbfafd43be1410da0d
+Starting linux-cut-reserve
+PASS SIGKILL reserve, original checkpoint verified
+Starting linux-cut-write
+PASS SIGKILL write, original checkpoint verified
+Starting linux-cut-trim
+PASS SIGKILL trim, original checkpoint verified
+Starting linux-check
+PASS clean handoff Windows to Lcheck
+Pass 5: Checking group summary information
+Lcheck reservation_KiB=12682040 target_KiB=52024 gap_KiB=51596
+6.8.0-31-generic
+3.22.8
+/dev/loop0 / ext4 rw,relatime,discard 0 0
+/dev/dm-1 /host ntfs3 rw,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+Lcheck start ntfs_KiB=70621580 ext4_KiB=70569984 image_sectors=35272
+/keep: OK
+SENTINEL ffd69412f0a394d11f7578e7e42246cad536e76ec63cda85926b7abe7ea2e39d
+/keep: OK
+Pass 5: Checking group summary information
+PASS Linux check
+Starting maintenance
+Microsoft Windows [Version 10.0.26100.1742]
+before ntfs_bytes=72224452608 image_bytes=0
+Running CHKDSK in read-only mode.
+Windows has scanned the file system and found no problems.
+DONE maintenance
+PASS committed linux
+
+A. Interactive console
+
+A monitor quit was rejected as an unclean shutdown. After recovery, the
+PS/2 keyboard delivered input to tty1. The console returned Linux for uname.
+The shell used a headless display and monitor keystrokes. The setsid command
+was tried manually in the guest before inclusion in the startup script.
+
+ValueError: no clean guest shutdown
+Revision 2  profile=dual  active=gen-07e40c72975c4cd64e4e4b13fef13574
+Rollback available to gen-d7a82cac857602dbfafd43be1410da0d (dual)
+Starting linux-shell
+PASS clean handoff Windows to Lshell
+Pass 5: Checking group summary information
+Lshell reservation_KiB=12682896 target_KiB=52024 gap_KiB=51596
+6.8.0-31-generic
+3.22.8
+/dev/loop0 / ext4 rw,relatime,discard 0 0
+/dev/dm-1 /host ntfs3 rw,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+Lshell start ntfs_KiB=70620724 ext4_KiB=70569128 image_sectors=36984
+/keep: OK
+SENTINEL ffd69412f0a394d11f7578e7e42246cad536e76ec63cda85926b7abe7ea2e39d
+/keep: OK
+Pass 5: Checking group summary information
+PASS Linux shell
+Starting maintenance
+Microsoft Windows [Version 10.0.26100.1742]
+before ntfs_bytes=72224452608 image_bytes=0
+Running CHKDSK in read-only mode.
+Windows has scanned the file system and found no problems.
+DONE maintenance
+PASS committed linux
+
+B. Fresh installation, Linux removal, Windows-only boot and rollback
+
+The original EFI fallback loader was compared byte for byte on restoration.
+Revision 3 selected the same disk as revision 1. The next desktop boot again
+observed allocated storage in linux.img. The previous checkpoint is retained
+for one successful operation.
+
+Starting blank
+Microsoft Windows [Version 10.0.26100.1742]
+PASS blank
+DONE blank
+PASS both 16 MiB guard regions byte for byte
+Starting prepare
+Running CHKDSK in read-only mode.
+Windows has scanned the file system and found no problems.
+PASS deployment
+DONE prepare
+PASS both 16 MiB guard regions byte for byte
+PASS both 16 MiB guard regions byte for byte
+Starting desktop
+PASS installed Windows desktop acknowledged this boot
+Starting linux-install
+PASS clean handoff Windows to Linstall
+Pass 5: Checking group summary information
+Linstall reservation_KiB=12664892 target_KiB=52024 gap_KiB=51212
+6.8.0-31-generic
+3.22.8
+/dev/loop0 / ext4 rw,relatime,discard 0 0
+/dev/dm-1 /host ntfs3 rw,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+Linstall start ntfs_KiB=70639324 ext4_KiB=70588160 image_sectors=31328
+/keep: OK
+SENTINEL 236f8e1e3e2988e75d21763d5a90292c0c6d1264ea2c104e89ebc6bf9408064e
+/keep: OK
+Pass 5: Checking group summary information
+PASS Linux install
+Starting maintenance
+Microsoft Windows [Version 10.0.26100.1742]
+before ntfs_bytes=72238460928 image_bytes=0
+Running CHKDSK in read-only mode.
+Windows has scanned the file system and found no problems.
+DONE maintenance
+PASS installed both operating systems
+Revision 1  profile=dual  active=gen-e15d6fdb9042a4ebe4b34cfa48e47a95
+Starting maintenance
+Microsoft Windows [Version 10.0.26100.1742]
+before ntfs_bytes=72238460928 image_bytes=0
+PASS detached
+Running CHKDSK in read-only mode.
+Windows has scanned the file system and found no problems.
+DONE maintenance
+Starting desktop
+PASS installed Windows desktop acknowledged this boot
+Starting maintenance
+Microsoft Windows [Version 10.0.26100.1742]
+before ntfs_bytes=73339891712 image_bytes=0
+Running CHKDSK in read-only mode.
+Windows has scanned the file system and found no problems.
+DONE maintenance
+PASS committed remove-linux
+Revision 2  profile=windows  active=gen-c178b119b39f48e1e75de289e46726fc
+Rollback available to gen-e15d6fdb9042a4ebe4b34cfa48e47a95 (dual)
+Revision 3  profile=dual  active=gen-e15d6fdb9042a4ebe4b34cfa48e47a95
+Rollback available to gen-c178b119b39f48e1e75de289e46726fc (windows)
+PASS active disk, EFI backup, TPM and maintenance media
+Revision 3  profile=dual  active=gen-e15d6fdb9042a4ebe4b34cfa48e47a95
+Rollback available to gen-c178b119b39f48e1e75de289e46726fc (windows)
+Starting desktop
+PASS installed Windows desktop acknowledged this boot
+Starting maintenance
+Microsoft Windows [Version 10.0.26100.1742]
+before ntfs_bytes=72247267328 image_bytes=17190912
+Running CHKDSK in read-only mode.
+Windows has scanned the file system and found no problems.
+DONE maintenance
+PASS committed windows
+Revision 4  profile=dual  active=gen-28b8c8a100744f69e65ff4291f8d9c84
+Rollback available to gen-e15d6fdb9042a4ebe4b34cfa48e47a95 (dual)

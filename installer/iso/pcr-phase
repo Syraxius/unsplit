@@ -1,0 +1,16 @@
+# The signed systemd stub measured the UKI. Extend the standard phase
+# strings in the SHA-256 bank without needing EFI runtime services.
+if [ -f /pcr-runtime ]; then
+    # Runtime-enabled measured images must enforce signed modules and
+    # mount the firmware variable store read-only before key release.
+    if grep -qw efi=noruntime /proc/cmdline; then exit 1; fi
+    grep -qw module.sig_enforce=1 /proc/cmdline
+    grep -q '^efivarfs /sys/firmware/efi/efivars efivarfs ro,' /proc/mounts
+else
+    grep -qw efi=noruntime /proc/cmdline
+fi
+measure() {
+    case "$1" in enter-initrd|leave-initrd) ;; *) exit 1 ;; esac
+    event=$(printf '%s' "$1" | /bin/sha256sum | cut -d' ' -f1)
+    /bin/tpm2 pcrextend -T device:/dev/tpmrm0 "11:sha256=$event"
+}

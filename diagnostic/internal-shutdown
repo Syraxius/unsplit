@@ -1,0 +1,215 @@
+#!/bin/busybox sh
+# systemd pivots back into /run/initramfs after stopping the desktop.
+[ "$$" = 1 ] && [ -d /oldroot ] || exit 1
+export PATH=/bin LC_ALL=C HOME=/
+set -eu
+set -o pipefail
+cd /
+test -e /dev/console || /bin/mount -n -t devtmpfs devtmpfs /dev
+test -r /proc/mounts || /bin/mount -n -t proc proc /proc
+test -d /sys/block || /bin/mount -n -t sysfs sysfs /sys
+exec >/dev/console 2>&1
+. /profile
+hold_storage() {
+    echo "Unsplit    Storage is still busy or unverified. Power-off blocked. Keep AC connected."
+    while :; do sleep 60; done
+}
+failed() {
+    status=$?
+    trap - EXIT
+    set +e
+    echo "STOP 09 shutdown. Step: $phase (exit $status)"
+    echo "Keep power connected. Do not force a restart."
+    echo "After power-off, use Windows Boot Manager for offline checks."
+    # The greeter can hide this console. Keep one small, non-overwriting
+    # diagnostic per failed boot, only on the already validated host.
+    if [ "${session:-0}" = 1 ] && grep -q "^$host /outer ntfs3 rw," /proc/mounts; then
+        id=$(cat /proc/sys/kernel/random/boot_id)
+        if echo "$id" | grep -Eq '^[0-9a-f-]{36}$'; then
+            (umask 077; set -C; printf '%s (exit %s)\n' "$phase" "$status" >"${marker%/*}/stop09-$id.txt")
+        fi
+    fi
+    /bin/sync || hold_storage
+    [ -r /proc/mounts ] || hold_storage
+    if grep -q ' /oldroot ' /proc/mounts; then hold_storage; fi
+    if grep -q ' /outer ' /proc/mounts; then
+        /bin/umount -n /outer || hold_storage
+    fi
+    if grep -q ' ntfs3 ' /proc/mounts; then hold_storage; fi
+    if [ -f /encrypted-device ]; then
+        [ -n "${host:-}" ] || hold_storage
+        if [ -e "/sys/class/block/${host##*/}" ]; then
+            [ "$(cat "/sys/class/block/${host##*/}/dm/name")" = unsplit-host ] || hold_storage
+            DM_DISABLE_UDEV=1 /bin/cryptsetup close unsplit-host || hold_storage
+            [ ! -e "/sys/class/block/${host##*/}" ] || hold_storage
+        fi
+        /bin/blockdev --setro "$(cat /encrypted-device)" || hold_storage
+    fi
+    if [ "$lab" = 0 ]; then sleep 60; fi
+    poweroff -f
+}
+phase="isolate mounts"
+trap failed EXIT
+echo "Unsplit    Closing Mint. Keep power connected."
+/bin/mount -n --make-rprivate /
+phase="identify the Mint loop device"
+loop=$(cat /device)
+echo "$loop" | grep -Eq '^/dev/loop[0-9]+$'
+host=/dev/nvme0n1p3
+if [ -f /encrypted-device ]; then
+    phase="verify protected Windows mapping"
+    physical=$(cat /encrypted-device)
+    if [ -f /secure-mint ]; then [ "$physical" = "$host" ] || hold_storage; fi
+    host=$(cat /host-device)
+    echo "$host" | grep -Eq '^/dev/dm-[0-9]+$' || hold_storage
+    node=/sys/class/block/${host##*/}
+    [ -b "$physical" ] && [ "$(cat "$node/dm/name")" = unsplit-host ] &&
+        [ -e "$node/slaves/${physical##*/}" ] || hold_storage
+fi
+phase="verify writable Windows mount"
+grep -q "^$host /outer ntfs3 rw," /proc/mounts
+phase="verify active session marker"
+marker="/outer/Unsplit-$token/active09"
+printf '%s\n' "$token" | /bin/cmp -s - "$marker"
+session=1
+image="${marker%/*}/mint.ext4"
+phase="verify backing image"
+[ -f "$image" ] && [ ! -L "$image" ] && [ "$(stat -c %h "$image")" = 1 ]
+# The last users of a filesystem may be exiting as systemd hands it over.
+# Never lazy-unmount or force a busy root.
+detach_mount() {
+    tries=0
+    while :; do
+        /bin/umount -n "$1" && return 0
+        code=$?
+        [ "$code" = 32 ] && [ "$tries" -lt 3 ] || return "$code"
+        tries=$((tries+1))
+        sleep 1
+    done
+}
+phase="flush pending writes"
+/bin/sync
+phase="list child mounts"
+awk '$2 ~ /^\/oldroot\// {print length($2), $2}' /proc/mounts | sort -rn >/tmp/children
+while read -r length path; do
+    phase="validate child mount path"
+    case "$path" in *\\*) exit 1 ;; /oldroot/*) ;; *) exit 1 ;; esac
+    # Kernel references can keep the original sysfs busy after the pivot.
+    # Move just that virtual mount into the shutdown tmpfs. All submounts
+    # must already be gone. Never move storage or mask a busy root.
+    if [ "$path" = /oldroot/sys ]; then
+        phase="verify old sysfs"
+        awk '$2 == "/oldroot/sys" {n++; if ($3 != "sysfs") bad=1}
+             $2 ~ /^\/oldroot\/sys\// {bad=1}
+             END {exit (bad || n != 1)}' /proc/mounts
+        phase="move old sysfs"
+        mkdir /held-sys
+        /bin/mount -n --move /oldroot/sys /held-sys
+        grep -q ' /held-sys sysfs ' /proc/mounts
+        if grep -q ' /oldroot/sys ' /proc/mounts; then exit 1; fi
+        continue
+    fi
+    phase="unmount child filesystem"
+    detach_mount "$path"
+done </tmp/children
+if grep -q ' /oldroot ' /proc/mounts; then
+    phase="verify Mint root mount"
+    grep -q "^$loop /oldroot ext4 " /proc/mounts
+    phase="unmount Mint root"
+    detach_mount /oldroot
+fi
+phase="confirm Mint loop is unmounted"
+if grep -q "^$loop " /proc/mounts; then exit 1; fi
+# A detach request during service shutdown can set LO_FLAGS_AUTOCLEAR.
+# After the final unmount, verify the original mapping or its complete
+# disappearance. Never detach a reused loop or skip the offline check.
+phase="check Mint loop mapping"
+mapping=$(/bin/losetup -j "$image")
+device=$loop
+if [ -z "$mapping" ]; then
+    [ ! -e "/sys/class/block/${loop##*/}/loop/backing_file" ]
+    device=$image
+else
+    [ "$(printf '%s\n' "$mapping" | cut -d: -f1)" = "$loop" ]
+fi
+phase="verify image UUID"
+[ "$(/bin/blkid -p -s UUID -o value "$device" | /bin/sha256sum | cut -d' ' -f1)" = "$image_uuid_hash" ]
+phase="check ext4"
+if [ "$lab" = 1 ]; then echo "UNSPLIT 09    Checking ext4"; fi # lab-only
+/bin/e2fsck -fn "$device" >/tmp/root-check.log 2>&1 || {
+    status=$?
+    cat /tmp/root-check.log
+    exit "$status"
+}
+phase="detach Mint loop"
+if [ "$device" = "$loop" ]; then /bin/losetup -d "$loop"; fi
+remaining=$(/bin/losetup -j "$image")
+[ -z "$remaining" ]
+phase="flush image to Windows storage"
+/bin/sync -f /outer
+if [ -n "${new_uuid:-}" ]; then
+    phase="record checked ext4"
+    closed="/outer/Unsplit-$token/closed"
+    # A restart receipt proves only the ext4 check. The Windows mount
+    # and any encrypted mapping are still open at this point.
+    receipt() {
+        if [ -f /mint-request ]; then
+            printf 'mint-checked '
+            cat /mint-request
+        elif [ -f /switch ]; then
+            /bin/cmp -s /switch "${marker%/*}/switch" || return 1
+            printf 'ext4-checked '
+            cat /switch
+        else
+            printf '%s\n' "$new_uuid"
+        fi
+    }
+    if [ ! -e "$closed" ]; then
+        [ ! -L "$closed" ]
+        (set -C; receipt >"$closed")
+        /bin/sync -f /outer
+    elif [ -f /switch ] || [ -f /mint-request ]; then
+        exit 1
+    fi
+    [ -f "$closed" ] && [ ! -L "$closed" ] && [ "$(stat -c %h "$closed")" = 1 ] || exit 1
+    receipt | /bin/cmp -s - "$closed"
+fi
+phase="remove active session marker"
+rm "$marker"
+phase="flush marker removal"
+/bin/sync -f /outer
+phase="unmount Windows storage"
+detach_mount /outer
+phase="probe closed NTFS"
+/bin/ntfs-3g.probe --readwrite "$host"
+phase="protect closed Windows volume"
+/bin/blockdev --setro "$host"
+if [ -f /encrypted-device ]; then
+    phase="close encrypted Windows volume"
+    # The distribution has stopped udev. Do not wait for a cookie that no
+    # process can acknowledge during the final shutdown of the mapping.
+    DM_DISABLE_UDEV=1 /bin/cryptsetup close unsplit-host
+    [ ! -e "/sys/class/block/${host##*/}" ]
+    /bin/blockdev --setro "$physical"
+    [ "$(/bin/blockdev --getro "$physical")" = 1 ] || hold_storage
+    host=$physical
+fi
+if [ "$lab" = 1 ]; then echo "PASS 09 - clean ext4, loop detached, NTFS closed"; fi # lab-only
+if [ -f /secure-mint ]; then
+    [ "$(/bin/blockdev --getro "$host")" = 1 ] || exit 1
+    echo "Unsplit    Mint and Windows storage closed."
+    if [ -f /mint-request ]; then
+        checksum=$(/bin/sha256sum /mint-request | cut -d' ' -f1)
+        echo "UNSPLIT-CLOSED $checksum"
+        if [ -f /mint-console ]; then
+            echo "Save this shutdown code for Windows    $(echo "$checksum" | cut -c1-16)"
+            sleep 12
+        fi
+    fi
+fi
+if [ -f /switch ]; then
+    echo "UNSPLIT-CLOSED $(/bin/sha256sum /switch | cut -d' ' -f1)"
+fi
+trap - EXIT
+if [ "$1" = reboot ]; then reboot -f; fi
+poweroff -f

@@ -1,0 +1,100 @@
+#!/bin/sh
+# Use the encrypted lab's actual reservation function on a small RAM-backed disk.
+[ "$$" = 1 ] && [ "$0" = /init ] && [ -f /capacity ] || exit 1
+export PATH=/bin LC_ALL=C
+/bin/busybox --install -s /bin
+set -eu
+trap 'echo "FAIL pressure line=$LINENO"; poweroff -f' EXIT
+mount -t devtmpfs devtmpfs /dev
+mount -t sysfs sysfs /sys
+mount -t proc proc /proc
+mount -t tmpfs -o size=900m tmpfs /tmp
+insmod /ntfs3.ko
+. /capacity
+. /guard
+uname -r
+truncate -s 768M /tmp/outer
+losetup /dev/loop0 /tmp/outer
+mkntfs -Q -F -q -p 0 -H 255 -S 63 /dev/loop0
+mount -t ntfs3 -o sparse /dev/loop0 /host
+mkdir /host/Unsplit
+truncate -s 1024M /host/root.img
+/bin/mke2fs -q -F -t ext4 -m 0 -b 4096 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 /host/root.img
+dd if=/dev/urandom of=/host/sentinel bs=1M count=1 2>/dev/null
+sha256sum /host/sentinel >/tmp/check
+umount /host
+open_root() {
+    ntfs-3g.probe --readwrite /dev/loop0
+    mount -t ntfs3 -o sparse /dev/loop0 /host
+    losetup /dev/loop1 /host/root.img
+    /bin/e2fsck -fn /dev/loop1 >/dev/null
+    mount -t ext4 /dev/loop1 /linux
+    guard_space
+    if rm /linux/.unsplit-reserve </dev/null 2>/dev/null; then exit 1; fi
+    if truncate -s 0 /linux/.unsplit-reserve 2>/dev/null; then exit 1; fi
+    echo "PASS accidental reserve deletion and truncation refused"
+}
+close_root() {
+    sha256sum -c /tmp/check
+    umount /linux/.unsplit-reserve
+    umount /linux
+    /bin/e2fsck -fn /dev/loop1 >/dev/null
+    losetup -d /dev/loop1
+    umount /host
+    ntfs-3g.probe --readwrite /dev/loop0
+}
+open_root
+dd if=/dev/urandom of=/linux/sentinel bs=1M count=1 2>/dev/null
+sha256sum /linux/sentinel >>/tmp/check
+sync
+initial=$(free_kib /linux)
+close_root
+# An offline NTFS session occupies 128 MiB.
+mount -t ntfs3 /dev/loop0 /host
+dd if=/dev/zero of=/host/offline bs=1M count=128 conv=fsync 2>/dev/null
+umount /host
+open_root
+limited=$(free_kib /linux)
+test $((initial - limited)) -ge 129024
+# Alternate retained and deleted files across the early part of the volume.
+for n in $(seq 256); do dd if=/dev/zero of="/linux/f$n" bs=128K count=1 2>/dev/null; done
+sync
+for n in $(seq 2 2 256); do rm "/linux/f$n"; done
+sync
+fstrim /linux
+sync
+if dd if=/dev/zero of=/linux/fill bs=1M count=800 conv=fsync 2>/tmp/error; then exit 1; fi
+grep -F 'No space left on device' /tmp/error
+sync
+outer=$(free_kib /host)
+inner=$(free_kib /linux)
+test "$inner" -lt 1024
+test "$outer" -ge 245760
+echo "PASS exhaustion ntfs=$outer ext4=$inner KiB"
+sha256sum -c /tmp/check
+rm /linux/f*
+sync
+fstrim /linux
+sync
+close_root
+mount -t ntfs3 /dev/loop0 /host
+rm /host/offline
+umount /host
+open_root
+recovered=$(free_kib /linux)
+echo "PASS handoff initial=$initial limited=$limited recovered=$recovered KiB"
+test $((recovered - limited)) -ge 129024
+close_root
+mount -t ntfs3 /dev/loop0 /host
+# Reject a missing or partially staged emergency allocation.
+touch /host/Unsplit/emergency.new
+if emergency; then exit 1; fi
+rm /host/Unsplit/emergency.new
+truncate -s 4096 /host/Unsplit/emergency
+if emergency; then exit 1; fi
+echo "PASS torn and incomplete emergency allocations refused"
+umount /host
+losetup -d /dev/loop0
+echo 'Lab passed'
+trap - EXIT
+poweroff -f

@@ -1,0 +1,136 @@
+Unsplit | TPM-protected startup credential | 2026-12-20
+Disposable QEMU 8.2.2 / KVM, OVMF Secure Boot, swtpm TPM 2.0, 80 GiB SATA
+Windows 11 Enterprise LTSC Evaluation 26100.1742, Audit Mode
+Ubuntu 24.04 tools, systemd 255.4, cryptsetup 2.7.0
+Two Alpine 3.22.8 roots and two Ubuntu kernel builds
+No Unsplit Windows driver. No network or host filesystem passthrough.
+Selected guest lines, with no credentials, TPM state or protector IDs.
+
+Windows setup and enrollment ran separately from the measured_boots()
+stage. The final signed images were built before Linux enrollment.
+The independent PCR signer had the same firmware trust as the other UKIs.
+Startup key media attached only to Windows provisioning and Linux enrollment.
+SHA-256 values identify random 1 MiB files stored in the Linux roots.
+
+[Windows without external key, 0 Linux handoffs]
+SecureBoot True
+Conversion Status:    Used Space Only Encrypted
+Percentage Encrypted: 100.0%
+Encryption Method:    XTS-AES 128
+Protection Status:    Protection On
+TPM
+External Key
+PASS windows
+
+[seal]
+PASS Linux Secure Boot
+START slot=xa
+Extended PCR index 11 with 'enter-initrd' (banks SHA256).
+Extended PCR index 11 with 'leave-initrd' (banks SHA256).
+PASS late credential release refused
+PASS TPM enrollment round trip
+
+[refuse]
+PASS Linux Secure Boot
+START slot=xa
+Extended PCR index 11 with 'enter-initrd' (banks SHA256).
+PASS external key drive absent
+REFUSE no matching PCR signature, Windows volume not opened
+
+[auto0]
+PASS Linux Secure Boot
+START slot=xa
+Extended PCR index 11 with 'enter-initrd' (banks SHA256).
+PASS external key drive absent
+PASS TPM credential released
+Extended PCR index 11 with 'leave-initrd' (banks SHA256).
+PASS late credential release refused
+Opening lab volume
+PASS authorized BitLocker open
+/dev/loop0 / ext4 rw,relatime 0 0
+/dev/dm-0 /host ntfs3 rw,nosuid,nodev,noexec,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+PASS root=xa kernel=6.8.0-31-generic Alpine=3.22.8
+0c327a86b7364a1a199f65a36445b93a588e07234a0d5281959e5b91ac68bbff  /keep
+PASS encrypted shutdown
+
+[auto1]
+PASS Linux Secure Boot
+START slot=xb
+Extended PCR index 11 with 'enter-initrd' (banks SHA256).
+PASS external key drive absent
+PASS TPM credential released
+Extended PCR index 11 with 'leave-initrd' (banks SHA256).
+PASS late credential release refused
+Opening lab volume
+PASS authorized BitLocker open
+/dev/loop0 / ext4 rw,relatime 0 0
+/dev/dm-0 /host ntfs3 rw,nosuid,nodev,noexec,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+PASS root=xb kernel=6.8.0-31-lowlatency Alpine=3.22.8
+767358c0c92a949928b769d3e0ac2d45407ab11deea63508f9fbdb8c06d0b623  /keep
+PASS encrypted shutdown
+
+[auto2]
+PASS Linux Secure Boot
+START slot=xa
+Extended PCR index 11 with 'enter-initrd' (banks SHA256).
+PASS external key drive absent
+PASS TPM credential released
+Extended PCR index 11 with 'leave-initrd' (banks SHA256).
+PASS late credential release refused
+Opening lab volume
+PASS authorized BitLocker open
+/dev/loop0 / ext4 rw,relatime 0 0
+/dev/dm-0 /host ntfs3 rw,nosuid,nodev,noexec,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+/keep: OK
+PASS root=xa kernel=6.8.0-31-lowlatency Alpine=3.22.8
+0c327a86b7364a1a199f65a36445b93a588e07234a0d5281959e5b91ac68bbff  /keep
+PASS encrypted shutdown
+
+[auto3]
+PASS Linux Secure Boot
+START slot=xb
+Extended PCR index 11 with 'enter-initrd' (banks SHA256).
+PASS external key drive absent
+PASS TPM credential released
+Extended PCR index 11 with 'leave-initrd' (banks SHA256).
+PASS late credential release refused
+Opening lab volume
+PASS authorized BitLocker open
+/dev/loop0 / ext4 rw,relatime 0 0
+/dev/dm-0 /host ntfs3 rw,nosuid,nodev,noexec,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+/keep: OK
+PASS root=xb kernel=6.8.0-31-lowlatency Alpine=3.22.8
+767358c0c92a949928b769d3e0ac2d45407ab11deea63508f9fbdb8c06d0b623  /keep
+PASS encrypted shutdown
+
+[auto4]
+PASS Linux Secure Boot
+START slot=xa
+Extended PCR index 11 with 'enter-initrd' (banks SHA256).
+PASS external key drive absent
+PASS TPM credential released
+Extended PCR index 11 with 'leave-initrd' (banks SHA256).
+PASS late credential release refused
+Opening lab volume
+PASS authorized BitLocker open
+/dev/loop0 / ext4 rw,relatime 0 0
+/dev/dm-0 /host ntfs3 rw,nosuid,nodev,noexec,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+/keep: OK
+PASS root=xa kernel=6.8.0-31-generic Alpine=3.22.8
+0c327a86b7364a1a199f65a36445b93a588e07234a0d5281959e5b91ac68bbff  /keep
+PASS encrypted shutdown
+
+[Windows without external key, 5 Linux handoffs]
+SecureBoot True
+Conversion Status:    Used Space Only Encrypted
+Percentage Encrypted: 100.0%
+Encryption Method:    XTS-AES 128
+Protection Status:    Protection On
+TPM
+External Key
+Linux checked xa
+Linux checked xb
+Linux checked xa
+Linux checked xb
+Linux checked xa
+PASS windows

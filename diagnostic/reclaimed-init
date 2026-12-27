@@ -1,0 +1,13 @@
+# Allow only the exact post-reclaim layout. Never create a new image here.
+reclaimed=1
+for node in /sys/class/block/nvme0n1p*; do
+    device=/dev/$(basename "$node")
+    /bin/blockdev --setro "$device"
+    [ "$(/bin/blockdev --getro "$device")" = 1 ] || stop "Read-only protection failed."
+    echo "$(cat "$node/start") $(cat "$node/size") $(field "$device" PART_ENTRY_UUID) $(field "$device" PART_ENTRY_TYPE)"
+done > /tmp/parts
+field "$disk" PTUUID >/tmp/final
+sort -n /tmp/parts | awk 'NF != 4 {exit 1} NR == 4 {$3="replacement"} {print} END {if (NR != 6) exit 1}' >>/tmp/final
+[ "$(/bin/sha256sum /tmp/final | cut -d' ' -f1)" = "$final_layout" ] || stop "Unexpected reclaimed layout."
+[ "$(cat /sys/class/block/nvme0n1p3/start)" = "$(sed -n '4p' /tmp/final | cut -d' ' -f1)" ] &&
+    [ "$(field "$win" TYPE)" = ntfs ] || stop "Unexpected Windows volume."

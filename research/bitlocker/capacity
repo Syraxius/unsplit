@@ -1,0 +1,62 @@
+# Sourced inside this disposable VM only. All counters in KiB.
+test "$$" = 1 || exit 1
+free_kib() { df -Pk "$1" | tail -1 | awk '{print $4}'; }
+
+reserve_space() {
+    # Only this lab writes to the volume. Unwritten extents constrain ext4
+    # without allocating the entire sparse file in NTFS.
+    reserve=/linux/.unsplit-reserve
+    test ! -L "$reserve"
+    if test -e "$reserve"; then
+        test -f "$reserve"
+        test "$(stat -c %h "$reserve")" = 1
+        rm "$reserve"
+    fi
+    sync
+    fstrim /linux
+    sync
+    outer=$(free_kib /host)
+    inner=$(free_kib /linux)
+    margin=262144
+    test "$outer" -gt $((margin + 65536))
+    delta=$((inner + margin - outer))
+    if test "$delta" -gt 0; then
+        fallocate -l $((delta * 1024)) "$reserve"
+        chmod 000 "$reserve"
+    fi
+    sync
+    outer=$(free_kib /host)
+    inner=$(free_kib /linux)
+    test "$inner" -ge 65536
+    test $((outer - inner)) -ge $((margin - 8192))
+    echo "BUDGET ntfs=$outer ext4=$inner margin=$margin"
+}
+
+measure_space() {
+    # Independently observe NTFS free space and actual sparse image blocks.
+    path=/host/Unsplit/$(cat /slot)-root.img
+    test ! -e /unsplit-payload
+    test ! -L /unsplit-payload
+    sync
+    start=$(free_kib /host)
+    base=$(stat -c %b "$path")
+    dd if=/dev/urandom of=/unsplit-payload bs=1M count=32 conv=fsync
+    sync
+    used=$(free_kib /host)
+    allocated=$(stat -c %b "$path")
+    rm /unsplit-payload
+    sync
+    /shutdown/bin/busybox fstrim /
+    for n in $(seq 10); do
+        sync
+        final=$(free_kib /host)
+        end=$(stat -c %b "$path")
+        if test $((final - used)) -ge 30720 && test $((allocated - end)) -ge 61440; then break; fi
+        sleep 1
+    done
+    echo "SPACE ntfs=$start,$used,$final sectors=$base,$allocated,$end"
+    test $((start - used)) -ge 30720
+    test $((final - used)) -ge 30720
+    test $((allocated - base)) -ge 61440
+    test $((allocated - end)) -ge 61440
+}

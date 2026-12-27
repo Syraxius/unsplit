@@ -1,0 +1,203 @@
+=== baseline ===
+The type of the file system is NTFS.
+Running CHKDSK in read-only mode.
+Incorrect information was detected in file record segment 5.
+Errors found.  CHKDSK cannot continue in read-only mode.
+=== prepare ===
+PASS readback
+The type of the file system is NTFS.
+Running CHKDSK in read-only mode.
+Stage 1: Examining basic file system structure ...
+  89344 file records processed.
+Stage 2: Examining file name linkage ...
+Stage 3: Examining security descriptors ...
+Windows has scanned the file system and found no problems.
+No further action is required.
+         0 KB in bad sectors.
+PASS deployment
+DONE prepare
+=== W1 ===
+Microsoft Windows [Version 10.0.26100.1742]
+system=C:\Windows
+explorer.exe                  4656 Console                    1    160,712 K
+SERVICE_NAME: unsplit
+        STATE              : 4  RUNNING
+identity = UNSPLITLAB
+identity = UNSPLIT-TEST-0001
+PhysicalDrive0 bytes = 85899345920
+layout = 1, entries = 3
+PASS readback
+UNSPLIT-WINPE-MARKER
+File C:\Unsplit\RESCUE.BIN is created
+before ntfs_bytes=72232648704 image_bytes=0
+reserved_KiB=52024 available_KiB=70539696
+File C:\Unsplit\WIN.BIN is created
+before ntfs_bytes=72165535744 image_bytes=0
+reserved_KiB=52024 available_KiB=70474156
+PASS WINDOWS 1
+=== L2 ===
+view: 0 167772160 linear 8:0 32768
+windows: 0 167473152 linear 252:0 296960
+PASS clean handoff W1 to L2
+/linux: 85266337792 bytes trimmed
+L2 reservation_KiB=12759764 target_KiB=52024 gap_KiB=51208
+6.8.0-31-generic
+3.22.8
+apk-tools 2.14.13, compiled for x86_64.
+/bin/busybox
+/dev/loop0 / ext4 rw,relatime,discard 0 0
+/dev/dm-1 /host ntfs3 rw,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+L2 start ntfs_KiB=70544448 ext4_KiB=70493288 image_sectors=31320
+L2 written ntfs_KiB=70411220 ext4_KiB=70361184 image_sectors=295720
+/keep: OK
+e2fsck 1.47.0 (5-Feb-2023)
+Pass 1: Checking inodes, blocks, and sizes
+Pass 2: Checking directory structure
+Pass 3: Checking directory connectivity
+Pass 4: Checking reference counts
+Pass 5: Checking group summary information
+/dev/loop0: 538/81920 files (0.0% non-contiguous), 3377128/20971520 blocks
+PASS Linux 2
+=== W2 ===
+Microsoft Windows [Version 10.0.26100.1742]
+system=C:\Windows
+explorer.exe                  4120 Console                    1    137,028 K
+SERVICE_NAME: unsplit
+        STATE              : 4  RUNNING
+identity = UNSPLITLAB
+identity = UNSPLIT-TEST-0001
+PhysicalDrive0 bytes = 85899345920
+layout = 1, entries = 3
+PASS readback
+UNSPLIT-WINPE-MARKER
+before ntfs_bytes=72034349056 image_bytes=151420928
+reserved_KiB=50868 available_KiB=70346044
+LINUX-2
+before ntfs_bytes=72101453824 image_bytes=151420928
+reserved_KiB=50868 available_KiB=70411576
+PASS WINDOWS 2
+=== L3 ===
+view: 0 167772160 linear 8:0 32768
+windows: 0 167473152 linear 252:0 296960
+PASS clean handoff W2 to L3
+/linux: 77616439296 bytes trimmed
+L3 reservation_KiB=12684324 target_KiB=50868 gap_KiB=50440
+6.8.0-31-generic
+3.22.8
+apk-tools 2.14.13, compiled for x86_64.
+/bin/busybox
+/dev/loop0 / ext4 rw,relatime,discard 0 0
+/dev/dm-1 /host ntfs3 rw,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+L3 start ntfs_KiB=70487064 ext4_KiB=70436624 image_sectors=297456
+/keep: OK
+/payload: OK
+/: 0 bytes trimmed
+L3 reclaimed ntfs_KiB=70618092 ext4_KiB=70567696 image_sectors=35400
+/keep: OK
+e2fsck 1.47.0 (5-Feb-2023)
+Pass 1: Checking inodes, blocks, and sizes
+Pass 2: Checking directory structure
+Pass 3: Checking directory connectivity
+Pass 4: Checking reference counts
+Pass 5: Checking group summary information
+/dev/loop0: 537/81920 files (0.0% non-contiguous), 3325500/20971520 blocks
+PASS Linux 3
+=== W3 ===
+Microsoft Windows [Version 10.0.26100.1742]
+system=C:\Windows
+explorer.exe                  4104 Console                    1    137,716 K
+SERVICE_NAME: unsplit
+        STATE              : 4  RUNNING
+identity = UNSPLITLAB
+identity = UNSPLIT-TEST-0001
+PhysicalDrive0 bytes = 85899345920
+layout = 1, entries = 3
+PASS readback
+UNSPLIT-WINPE-MARKER
+before ntfs_bytes=72232341504 image_bytes=18137088
+reserved_KiB=50868 available_KiB=70539396
+LINUX-3
+before ntfs_bytes=72232337408 image_bytes=18137088
+reserved_KiB=50868 available_KiB=70539392
+PASS WINDOWS 3
+=== pressure ===
+identity = UNSPLITLAB
+identity = UNSPLIT-TEST-0001
+PhysicalDrive0 bytes = 85899345920
+layout = 1, entries = 3
+PASS readback
+before ntfs_bytes=72256892928 image_bytes=18137088
+limited ntfs_bytes=167772160 image_bytes=18137088
+oversize error=112
+after_failure ntfs_bytes=167772160 image_bytes=18137088
+reserved_KiB=50868 available_KiB=163840
+DONE pressure
+=== L4 ===
+view: 0 167772160 linear 8:0 32768
+windows: 0 167473152 linear 252:0 296960
+PASS clean handoff W3 to L4
+/linux: 77616439296 bytes trimmed
+L4 reservation_KiB=83088608 target_KiB=50868 gap_KiB=46276
+6.8.0-31-generic
+3.22.8
+apk-tools 2.14.13, compiled for x86_64.
+/bin/busybox
+/dev/loop0 / ext4 rw,relatime,discard 0 0
+/dev/dm-1 /host ntfs3 rw,relatime,uid=0,gid=0,sparse,iocharset=utf8 0 0
+L4 start ntfs_KiB=209680 ext4_KiB=163404 image_sectors=45480
+dd: error writing '/fill': No space left on device
+L4 full ntfs_KiB=46092 ext4_KiB=0 image_sectors=372656
+/keep: OK
+/: 0 bytes trimmed
+L4 recovered ntfs_KiB=209300 ext4_KiB=163404 image_sectors=46240
+/keep: OK
+e2fsck 1.47.0 (5-Feb-2023)
+Pass 1: Checking inodes, blocks, and sizes
+Pass 2: Checking directory structure
+Pass 3: Checking directory connectivity
+Pass 4: Checking reference counts
+Pass 5: Checking group summary information
+/dev/loop0: 537/81920 files (0.0% non-contiguous), 20926573/20971520 blocks
+PASS Linux 4
+=== release ===
+identity = UNSPLITLAB
+identity = UNSPLIT-TEST-0001
+PhysicalDrive0 bytes = 85899345920
+layout = 1, entries = 3
+PASS readback
+before ntfs_bytes=162230272 image_bytes=23674880
+released ntfs_bytes=72251351040 image_bytes=23674880
+DONE release
+=== W4 ===
+Microsoft Windows [Version 10.0.26100.1742]
+system=C:\Windows
+explorer.exe                  4128 Console                    1    137,760 K
+SERVICE_NAME: unsplit
+        STATE              : 4  RUNNING
+identity = UNSPLITLAB
+identity = UNSPLIT-TEST-0001
+PhysicalDrive0 bytes = 85899345920
+layout = 1, entries = 3
+PASS readback
+UNSPLIT-WINPE-MARKER
+before ntfs_bytes=72220246016 image_bytes=23674880
+reserved_KiB=50868 available_KiB=70527584
+LINUX-4
+before ntfs_bytes=72220241920 image_bytes=23674880
+reserved_KiB=50868 available_KiB=70527580
+PASS WINDOWS 4
+=== check-volume ===
+PASS readback
+The type of the file system is NTFS.
+Running CHKDSK in read-only mode.
+Stage 1: Examining basic file system structure ...
+  92416 file records processed.
+Stage 2: Examining file name linkage ...
+Stage 3: Examining security descriptors ...
+Windows has scanned the file system and found no problems.
+No further action is required.
+         0 KB in bad sectors.
+DONE check-volume
+=== refusal ===
+Windows is hibernated, refused to mount.
+REFUSE NTFS probe status=14

@@ -1,0 +1,75 @@
+# Signed persistent Mint only. Keep the installed driver files intact.
+# Substitute the verified Canonical build for the lifetime of this boot.
+gpu_dir=usr/lib/modules/$release/updates/dkms
+gpu_files="nvidia.ko nvidia-drm.ko nvidia-modeset.ko nvidia-uvm.ko nvidia-peermem.ko"
+gpu_root=/run/unsplit-modules
+gpu_check_tree() {
+    gpu_path=$1
+    for component in usr lib modules "$release" updates dkms; do
+        gpu_path=$gpu_path/$component
+        [ -d "$gpu_path" ] && [ ! -L "$gpu_path" ] || stop "Unexpected driver directory."
+    done
+    for module in $gpu_files; do
+        file="$gpu_path/$module"
+        [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c %h "$file")" = 1 ] ||
+            stop "Unexpected driver file."
+    done
+}
+gpu_prepare() {
+    step "Checking NVIDIA drivers before opening Mint for writes"
+    [ "$native" = /mint-stage ] && [ "$release" = 7.0.0-44-generic ] &&
+        grep -q "^$loop /newroot ext4 ro," /proc/mounts &&
+        grep -q '^tmpfs /mint-stage tmpfs rw,' /proc/mounts &&
+        grep -q '^tmpfs /run tmpfs rw,' /proc/mounts ||
+        stop "Missing driver staging mounts."
+    # A small ESP only carries the authenticated manifest. Never use any
+    # module from Windows until the entire set in private RAM verifies.
+    grep -q "^$win $host ntfs3 ro," /proc/mounts
+    gpu_store=$host/UnsplitDrivers-$build
+    [ -d "$gpu_store" ] && [ ! -L "$gpu_store" ] || stop "Missing signed driver files."
+    mkdir -m 700 "$gpu_root"
+    for module in $gpu_files; do
+        file=$gpu_store/$module
+        [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c %h "$file")" = 1 ] &&
+            [ "$(stat -c %s "$file")" -le 33554432 ] || stop "Unexpected driver file."
+        cp "$file" "$gpu_root/$module"
+        chmod 644 "$gpu_root/$module"
+    done
+    (cd "$gpu_root" && /bin/sha256sum -c /canonical/SHA256SUMS) ||
+        stop "Driver verification failed. Reinstall the signed driver files in Windows."
+    gpu_check_tree "$native"
+    gpu_check_tree /newroot
+    for module in $gpu_files; do
+        file="$native/$gpu_dir/$module"
+        /bin/cmp -s "$file" "/newroot/$gpu_dir/$module" ||
+            stop "Driver update detected. Rebuild the signed Mint boot image."
+        /bin/sha256sum "/newroot/$gpu_dir/$module" >>/tmp/installed-drivers
+        rm "$file"
+        cp "$gpu_root/$module" "$file"
+        chmod 644 "$file"
+        /bin/cmp -s "$gpu_root/$module" "$file" || stop "Driver copy failed."
+    done
+    (cd "$gpu_root" && /bin/sha256sum -c /canonical/SHA256SUMS)
+}
+gpu_attach() {
+    step "Mounting signed drivers for this session"
+    grep -q "^$loop /newroot ext4 rw," /proc/mounts
+    gpu_check_tree /newroot
+    /bin/sha256sum -c /tmp/installed-drivers || stop "Installed drivers changed during startup."
+    gpu_binding=1
+    for module in $gpu_files; do
+        file=/newroot/$gpu_dir/$module
+        /bin/mount -n --bind "$gpu_root/$module" "$file"
+        /bin/mount -n -o remount,bind,ro,nosuid,nodev "$file"
+        grep -F " $file tmpfs ro," /proc/mounts >/dev/null
+        /bin/cmp -s "$file" "$gpu_root/$module" || stop "Unexpected driver mount."
+    done
+    echo "$release" >/run/unsplit-canonical
+}
+gpu_detach() {
+    for module in $gpu_files; do
+        file=/newroot/$gpu_dir/$module
+        if mounted "$file"; then /bin/umount -n "$file" || return 1; fi
+    done
+    gpu_binding=0
+}

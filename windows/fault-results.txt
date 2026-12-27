@@ -1,0 +1,12 @@
+Synthetic small files on the Linux test filesystem. Only the Python VM checkpoint writer exited. No guest power loss, real disk failures or production update interruptions are represented.
+PASS 1000 checkpoint writer exits, seed=20261220
+directory 82
+owner 100
+clone 100
+payload 94
+data-sync 89
+next 121
+swap 104
+commit 101
+rollback-next 114
+rollback-swap 95

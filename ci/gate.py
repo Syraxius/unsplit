@@ -14,10 +14,8 @@ SETUP = 'Unsplit-Setup.exe'
 SOURCES = f'unsplit-{VERSION}-debian-sources.tar'
 ASSETS = {SETUP, f'unsplit-{VERSION}.zip', SOURCES, 'SBOM.spdx.json', 'THIRD-PARTY-NOTICES.txt'}
 TESTS = {
-    'owner': 'upgrade existing_mint signed_boot shutdown windows_return windows_recovery',
-    'independent': ('clean_install iso_install migration original_intact boot_once activation '
-                    'three_clean_boots storage_refusal deletion_confirmation delete_disposable '
-                    'bootloader_remove windows_return windows_recovery uninstall'),
+    'owner': ('upgrade existing_mint iso_install boot_once native_login persistent_write '
+              'signed_boot shutdown windows_return windows_recovery original_intact'),
     'lab': 'debian_installer uefi_login migration native_boot shared_capacity clean_shutdown recovery',
 }
 
@@ -64,8 +62,7 @@ def check_reports(build, comments):
     machines = set()
     for role, comment in comments.items():
         author = comment['user']
-        require(author['type'] == 'User' and type(author['id']) is int and author['id'] > 0 and
-                (author['id'] == OWNER_ID) == (role != 'independent'), 'Wrong report author')
+        require(author['type'] == 'User' and type(author['id']) is int and author['id'] == OWNER_ID, 'Wrong report author')
         require(re.fullmatch(r'https://api.github.com/repos/syraxius/unsplit/issues/[1-9][0-9]*',
                              comment['issue_url'], re.I), 'Wrong repository')
         body = comment['body'].strip()

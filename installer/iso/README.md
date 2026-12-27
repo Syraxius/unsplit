@@ -1,6 +1,6 @@
 # Unsplit for Windows
 
-Start with the [release notes and recovery steps](../../docs/ALPHA.md). Check the installer hash and GitHub attestation before running the unsigned EXE. Qualification downloads are for independent testers.
+Start with the [release notes and recovery steps](../../docs/ALPHA.md). Check the installer hash and GitHub attestation before running the unsigned EXE. Use published pre-releases for installation.
 
 Use the Windows installer on a backed-up PC. Setup adds the app and a Start shortcut. Boot changes have their own confirmation. Use **Unsplit** from Start. **Unsplit Preview** is the separate legacy planning app.
 

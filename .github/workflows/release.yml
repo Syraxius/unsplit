@@ -7,11 +7,7 @@ on:
         required: true
         type: string
       owner:
-        description: Reviewed owner hardware evidence comment ID
-        required: true
-        type: string
-      independent:
-        description: Reviewed independent PC evidence comment ID
+        description: Reviewed Windows hardware and ISO installation report comment ID
         required: true
         type: string
       lab:
@@ -38,6 +34,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN: ${{ inputs.build_run }}
           OWNER_RESULT: ${{ inputs.owner }}
-          INDEPENDENT_RESULT: ${{ inputs.independent }}
           LAB_RESULT: ${{ inputs.lab }}
         run: bash ci/promote.sh

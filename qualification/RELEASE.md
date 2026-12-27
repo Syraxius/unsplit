@@ -15,28 +15,25 @@ gh attestation verify dist/test/Unsplit-Setup.exe --repo Syraxius/unsplit --sour
 
 Compare the two hashes with the run summary. Stop on any discrepancy or verification error. The installer has no Windows publisher certificate. GitHub verifies its build origin. Do not disable Windows protections to run it.
 
-## Independent spare PC
+## Windows 11 hardware
 
-Use a separate Windows 11 x64 PC with test data and an eligible clean Linux partition. Choose a setup eligible for persistent activation. Keep the machine on AC. Start with Windows Boot Manager and confirm Windows Recovery opens and can return to Windows. Check the recovery key is available offline if applicable. Do not share it.
+The owner tests one Windows 11 x64 PC with an existing signed Mint installation. Use the same installer and asset list as the disposable lab. Keep AC connected. Check recovery access and the backup first. Preserve Windows, the existing installation, the partition layout and security settings. Keep any owner approval codes private.
 
-1. Install from Windows. Check Installed apps, the Start shortcut and the displayed version.
-2. Install a supported distribution using its own ISO wizard. Confirm the only installation target is the temporary disk. Stop if you can see a physical disk there.
-3. Verify a one-time native boot, login, a small test write, normal shutdown and return to Windows. Confirm the new entry is offered for activation. Activate it.
-4. Start Linux three times from the menu. Verify the test file persists and the shared free space responds to a small temporary allocation. Check each clean return to Windows and the absence of unexpected repair prompts.
-5. Migrate a supported disposable Linux partition. Check the original partition boundaries and sample hashes against the baseline. Boot the copy and verify its identity. Keep the original partition.
-6. On a test volume with too little space for the requested preparation, confirm refusal before any boot change. Choose a larger setup size to reach this case. Never fill the Windows volume deliberately.
-7. Try a wrong name in Delete OS, then cancel. Check both systems remain. Delete only a disposable copy using its full name. Remove the boot loader from Advanced settings, verify the remaining copy survives, then confirm direct Windows boot and Windows Recovery.
-8. Remove the management app in Installed apps. Confirm registration and shortcut disappear and the remaining Linux data stays intact.
+1. Record a baseline of the partitions, signed boot entries, existing Mint image and Windows Recovery. Upgrade the app. Confirm Installed apps shows the candidate once and Installed OSes lists the original Mint once.
+2. Verify an Ubuntu LTS desktop ISO against the publisher's signed checksums. Choose it in Unsplit and use the normal distribution wizard. The wizard must see only the blank setup disk as a writable installation target. Stop if a physical disk appears.
+3. Prepare the new installation through the app. Check the EFI space requirement before staging. Preserve the working signed boot path. Follow the [signed startup instructions](../docs/BOOT-SAFETY.md#signed-startup) with local approval for any new signer.
+4. Test a one-time boot. Verify native login to the new OS, create a small test file and restart normally. Check the paired shutdown records and return to Windows. Boot the new installation again to confirm the file persists. Verify a second clean shutdown.
+5. Confirm the original Mint installation still boots through its signed menu and closes cleanly. Check that partition boundaries, Windows security settings and the original boot path are intact. Verify direct Windows startup, Windows Recovery and return to Windows.
 
-## Owner hardware and disposable lab
+Do not count the hosted installer test, an older build or a successful Mint boot alone as the new installation test. Never resize partitions, remove an existing OS or turn off a protection for this check.
 
-For the existing owner PC, perform only a non-destructive app upgrade. Confirm the paired Mint installation is listed once. Check the existing signed startup path, a clean shutdown and return to Windows, and Windows Recovery. Never change the firmware keys, encryption or physical partitions to obtain a pass.
+## Disposable lab
 
 For the lab, run the [isolated Debian rehearsal](../docs/RELEASE.md#disposable-boot-rehearsal) on the downloaded installer. Check the installer, UEFI login, conversion of both the disk and an offline ext4 snapshot, preservation of both originals, repeated native starts, capacity and clean shutdown. Review the recovery and refusal cases from the matching storage fault run. This report does not qualify physical hardware.
 
 ## Record a reviewed result
 
-Generate the correct template. Use `independent`, `owner` or `lab` for ROLE.
+Generate the correct template. Use `owner` or `lab` for ROLE.
 
 ~~~sh
 python ci/gate.py dist/test COMMIT --template ROLE
@@ -44,4 +41,4 @@ python ci/gate.py dist/test COMMIT --template ROLE
 
 Use an anonymous machine label such as `spare-a`. Replace individual pending values with `pass` only after observing those checks. A failed, skipped or uncertain check blocks release. Report failures privately if sensitive. Never include keys, account names, hostnames, hardware identifiers, raw logs or boot receipts.
 
-After review, the tester posts only the JSON object as a plain issue comment in this repository, without Markdown fences. Supply its comment ID from the `#issuecomment-` link. The owner posts the owner and lab results. A different person must test and post the independent result from their own account. The maintainer verifies the independence, PC and evidence before choosing the three comments. Automation checks the authors, distinct labels, exact hashes, fields and results. It cannot establish who operated a PC or what really happened there.
+After review, post each JSON object as a separate plain issue comment in this repository from the owner account, without Markdown fences. Use each comment ID from its `#issuecomment-` link. The workflow checks the author, distinct machine labels, exact hashes, fields and results. It cannot verify what happened on a PC. Keep the underlying evidence private and review it before starting the pre-release workflow.

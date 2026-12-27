@@ -18,6 +18,8 @@ Compare the commit and installer hash with this release. A mismatch or missing a
 
 ## Limits
 
+This alpha targets one Windows 11 hardware configuration plus a disposable boot lab. The lab exercises migration from an offline ext4 snapshot. The Windows partition reader still needs a physical trial.
+
 Setup requires Ubuntu on WSL 2 with hardware virtualization. Linux runs natively after restart. The installer leaves existing partitions in place. The original partition continues to occupy its own space. Linux keeps 42 GiB for Windows plus filesystem overhead and adjusts its usable capacity at startup.
 
 Secure Boot requires a separately reviewed, machine-specific [signed profile](BOOT-SAFETY.md#signed-startup) and local approval. No private profiles, credentials or keys are included. Hibernation and Fast Startup require one-time startup through Windows Restart. [Encrypted startup](BOOT-SAFETY.md#experimental-device-encryption) is experimental and opt-in. Physical Windows Home system-drive unlock remains unverified. A Linux administrator can access the entire Windows volume.

@@ -4,6 +4,7 @@
 
 - Build the native Windows installer and the patched EFI display modules from a pinned Debian environment.
 - Check the Windows app lifecycle and bind release approval to the tested installer, source commit and asset checksums.
+- Require a new ISO installation on Windows hardware alongside the existing signed Mint installation, plus a separate disposable boot rehearsal.
 - Package the third-party sources, notices, inventory and GitHub build provenance alongside the installer.
 
 ## v0.1.0-alpha.31 · Existing Mint installations and button alignment

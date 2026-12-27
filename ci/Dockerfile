@@ -23,4 +23,9 @@ RUN set -eu; rm -f /etc/apt/sources.list.d/debian.sources; \
     apt-get source --download-only grub2=2.12-9+deb13u4; chmod a+r ./*
 # GRUB generates ascii.h from the PCF file in this package.
 RUN apt-get install -y --no-install-recommends xfonts-unifont
+# Verify emitted SPDX documents against the upstream 2.3 schema.
+RUN apt-get install -y --no-install-recommends python3-jsonschema python3-virt-firmware && \
+    curl -fsSL --retry 3 https://raw.githubusercontent.com/spdx/spdx-spec/v2.3/schemas/spdx-schema.json -o /spdx-schema.json && \
+    echo '239208b7ac287b3cf5d9a9af23f9d69863971102a5e1587a27a398b43490b89b  /spdx-schema.json' | sha256sum -c - && \
+    mkdir /shim && cd /shim && apt-get download shim-signed && dpkg-deb -x ./*.deb .
 WORKDIR /src

@@ -32,7 +32,7 @@ Use a separate Windows 11 x64 PC with test data and an eligible clean Linux part
 
 For the existing owner PC, perform only a non-destructive app upgrade. Confirm the paired Mint installation is listed once. Check the existing signed startup path, a clean shutdown and return to Windows, and Windows Recovery. Never change the firmware keys, encryption or physical partitions to obtain a pass.
 
-For the lab, run the [isolated Debian rehearsal](../docs/RELEASE.md#disposable-boot-rehearsal) on the downloaded installer. Check the installer, UEFI login, conversion and preservation of the original, repeated native starts, capacity and clean shutdown. Review the recovery and refusal cases from the matching storage fault run. This report does not qualify physical hardware.
+For the lab, run the [isolated Debian rehearsal](../docs/RELEASE.md#disposable-boot-rehearsal) on the downloaded installer. Check the installer, UEFI login, conversion of both the disk and an offline ext4 snapshot, preservation of both originals, repeated native starts, capacity and clean shutdown. Review the recovery and refusal cases from the matching storage fault run. This report does not qualify physical hardware.
 
 ## Record a reviewed result
 

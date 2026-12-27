@@ -1,7 +1,6 @@
 """Assemble distribution assets from one verified native build on the Debian builder."""
 import argparse
 import datetime as dt
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -9,6 +8,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+
+import jsonschema
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -155,7 +156,9 @@ def bundle(candidate, output, record, cache):
         for name in sorted({f for files in sources.values() for f in files}):
             archive.add(cache / name, 'debian/' + name, recursive=False)
     (output / 'THIRD-PARTY-NOTICES.txt').write_text(''.join(notices(versions)))
-    (output / 'SBOM.spdx.json').write_text(json.dumps(spdx(versions, output, sources), indent=2) + '\n')
+    document = spdx(versions, output, sources)
+    jsonschema.validate(document, json.loads(Path('/spdx-schema.json').read_text()))
+    (output / 'SBOM.spdx.json').write_text(json.dumps(document, indent=2) + '\n')
     (output / 'SHA256SUMS').write_text(''.join(digest(output / f) + '  ' + f + '\n' for f in sorted(ASSETS)))
     validate_assets(output)
     print('Verified', len(versions), 'Debian components from',len(sources),'source packages')

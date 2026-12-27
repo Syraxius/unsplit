@@ -1,6 +1,7 @@
 #!/bin/bash
 # Only the owner's manual promotion workflow can publish. Do not rebuild here.
 set -euo pipefail
+export LC_ALL=C
 [[ "$GITHUB_REPOSITORY" == Syraxius/unsplit && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$GITHUB_ACTOR_ID" == 8336849 && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
 for field in "$BUILD_RUN" "$OWNER_RESULT" "$INDEPENDENT_RESULT" "$LAB_RESULT"; do
@@ -28,8 +29,9 @@ gh api "$api/git/matching-refs/tags/$tag" >"$review/refs"
 jq -e 'length == 0' "$review/refs" >/dev/null
 gh api "$api/releases" --paginate --slurp >"$review/releases"
 jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' "$review/releases" >/dev/null
-sed -E "s@\\]\\((\\.\\./)?([^:)]+)\\)@](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/\\2)@g" \
-    docs/ALPHA.md >"$review/notes"
+base="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA"
+sed -E -e "s@]\\(([^./:)][^/:)]+[.]md[^)]*)\\)@]($base/docs/\\1)@g" \
+    -e "s@]\\(\\.\\./([^:)]+)\\)@]($base/\\1)@g" docs/ALPHA.md >"$review/notes"
 printf '\nSource commit `%s`\n\nInstaller SHA-256 `%s`\n' "$GITHUB_SHA" \
     "$(sha256sum "$review/assets/Unsplit-Setup.exe" | cut -d' ' -f1)" >>"$review/notes"
 for role in owner independent lab; do

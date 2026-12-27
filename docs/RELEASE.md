@@ -20,21 +20,24 @@ docker run "${opts[@]}" unsplit-ci python3 -IB ci/bundle.py /work/candidate /wor
 
 The build runs source tests, Lean models, simulated failures and KVM fault cases. The archive test checks the ZIP inventory, runs tests from extracted sources and reproduces the ZIP with the same toolchain. PE and MSI builds can differ between runs. Never substitute a rebuild for tested bytes.
 
-The bundler resolves the copied Debian tools, libraries, codecs, kernel, modules and font inputs. It includes the unsigned kernel sources as well as the signed package recipe and checks the source files against snapshot hashes. Extract the Debian tar into an empty directory and use `dpkg-source -x` on a selected .dsc. The modified GRUB source consists of the matching Debian files plus [display.patch](../diagnostic/grub11/display.patch), [settle.h](../diagnostic/grub11/settle.h) and the [build steps](../installer/iso/build-display.sh). Review the notices and source inventory whenever the payload changes.
+The bundler resolves the copied Debian tools, libraries, codecs, kernel, modules and font inputs. It validates the inventory against the upstream SPDX 2.3 schema. It includes the unsigned kernel sources as well as the signed package recipe and checks the source files against snapshot hashes. Extract the Debian tar into an empty directory and use `dpkg-source -x` on a selected .dsc. The modified GRUB source consists of the matching Debian files plus [display.patch](../diagnostic/grub11/display.patch), [settle.h](../diagnostic/grub11/settle.h) and the [build steps](../installer/iso/build-display.sh). Review the notices and source inventory whenever the payload changes.
 
 The hosted Windows job exercises cancellation, clean installation, upgrade from an inert predecessor fixture, registry and shortcut metadata, UI startup, intact and missing-file repair and both removal routes. It does not change real boot settings.
 
 ## Disposable boot rehearsal
 
-Use a verified Debian 13.8.0 amd64 netinst ISO, the downloaded qualification installer and an empty scratch directory with at least 100 GiB free. The harness checks the pinned ISO and runs the vendor installer, reads the stopped test disk, checks the original hash, and exercises the embedded converter and menu under KVM. Only the KVM device is passed through. Never invoke guest scripts on the host.
+Use a verified Debian 13.8.0 amd64 netinst ISO, the downloaded qualification installer and an empty scratch directory with at least 100 GiB free. The harness checks the pinned ISO, runs the vendor installer and tests both a stopped installation disk and an extracted ext4 partition through the embedded converter. It rechecks both input hashes and exercises the embedded menu under KVM. Only the KVM device is passed through. Never invoke guest scripts on the host.
 
 ~~~sh
 mkdir -m700 dist/scratch
 docker run --rm --network none --cap-drop ALL --user "$(id -u):$(id -g)" \
   --device=/dev/kvm --group-add "$(stat -c %g /dev/kvm)" \
   -v "$PWD:/src:ro" -v "$ISO:/debian.iso:ro" -v "$PWD/dist/scratch:/work" \
-  unsplit-ci python3 -B ci/rehearse.py /src/dist/test/Unsplit-Setup.exe /debian.iso /work
+  unsplit-ci python3 -B ci/rehearse.py /src/dist/test/Unsplit-Setup.exe /debian.iso /work \
+  --shim /shim/usr/lib/shim/shimx64.efi.signed
 ~~~
+
+The optional shim argument exercises signed and rejected boot paths with temporary OVMF variables. It leaves physical firmware untouched.
 
 ## Before publication
 

@@ -13,6 +13,8 @@ For the current native installer, see [requirements and limits](../installer/iso
 | Hibernation or Fast Startup | One-time boot via Windows Restart, with checks before writes. |
 | Device encryption | Opt-in [experimental path](BOOT-SAFETY.md#experimental-device-encryption). Windows Home system-drive verification remains open. |
 
+An [Alpha 32 development build](https://github.com/Syraxius/unsplit/actions/runs/52114358677) passed the hosted Windows lifecycle tests, including cancellation, upgrade from an inert MSI fixture, repair and removal. In a separate local KVM rehearsal, Debian 13.8 reached login, an ext4 partition snapshot converted without changing the input, and three boots passed shutdown and offline checks. The OVMF Secure Boot test accepted the approved signed image and refused the unsigned and unapproved images.
+
 The [qualification kit](../qualification/RELEASE.md) requires results for the exact installer. No game, anti-cheat product, GPU configuration or family of computers has blanket compatibility approval.
 
 ## Earlier builds

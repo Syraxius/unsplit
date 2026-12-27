@@ -1,5 +1,8 @@
 """Use synthetic reports and tiny files. No network, installer or real hardware."""
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -100,3 +103,70 @@ class GateTests(unittest.TestCase):
                              conclusion='failure').items():
             with self.assertRaises(ValueError):
                 gate.check_run({**run,key:val}, self.sha)
+
+    @unittest.skipUnless(shutil.which('jq') and os.name == 'posix', 'Linux build with jq')
+    def test_draft_verification_and_withdrawal_offline(self):
+        # Override gh in a non-exported shell function. This test must never
+        # access the network, even when invoked by a maintainer with a token.
+        mock = r"""
+gh() {
+    case "$*" in
+        api*/actions/runs/1) cat "$MOCK/run";;
+        api*/issues/comments/[234]) cat "$MOCK/${2##*/}";;
+        "run download "*) cp -r "$MOCK/assets" "${!#}";;
+        "attestation verify "*) echo verify >> "$MOCK/events";;
+        api*/commits/*) echo "$GITHUB_SHA";;
+        api*/git/matching-refs/tags/*) echo '[]';;
+        api*"--paginate --slurp") echo '[[]]';;
+        "release create "*)
+            [[ "$*" == *"--draft --prerelease"* ]] || return 1
+            echo create >> "$MOCK/events"
+            ;;
+        api*/releases*"--jq "*) echo 5;;
+        "api -X PATCH "*"draft=false "*) echo publish >> "$MOCK/events";;
+        "api -X PATCH "*"draft=true "*) echo withdraw >> "$MOCK/events";;
+        api*/releases/5)
+            if grep -q publish "$MOCK/events"; then cat "$MOCK/public"; else cat "$MOCK/draft"; fi
+            ;;
+        api*/releases/assets/*)
+            local idx="${!#}"
+            local name
+            name=$(jq -r ".assets[${idx##*/}].name" "$MOCK/public")
+            if [[ "$name" == Unsplit-Setup.exe ]] && grep -q "$BREAK_AT" "$MOCK/events"; then
+                echo corrupted
+            else
+                cat "$MOCK/assets/$name"
+            fi
+            ;;
+        *) echo "Unexpected test operation" >&2; return 1;;
+    esac
+}
+readonly -f gh
+source ci/promote.sh
+"""
+        # Data lives entirely in the disposable directory. No environment secrets.
+        repo = dict(full_name='Syraxius/unsplit')
+        run = dict(repository=repo, head_repository=repo, event='push', head_branch='main',
+                   head_sha=self.sha, path='.github/workflows/check.yml', status='completed', conclusion='success')
+        with tempfile.TemporaryDirectory() as parent:
+            folder = Path(parent)
+            shutil.copytree(self.root, folder / 'assets')
+            (folder / 'run').write_text(json.dumps(run))
+            for n, name in enumerate(('owner','independent','lab'),2):
+                (folder / str(n)).write_text(json.dumps(self.comments[name]))
+            assets = [dict(name=f.name,id=i) for i,f in enumerate(self.root.iterdir())]
+            for state in ('draft','public'):
+                (folder / state).write_text(json.dumps(dict(draft=state=='draft', prerelease=True,
+                    tag_name='v'+gate.VERSION, target_commitish=self.sha, assets=assets)))
+            for phase, expected in [('never', ['create','publish']), ('create', ['create']),
+                                    ('publish', ['create','publish','withdraw'])]:
+                (folder / 'events').write_text('')
+                environment = dict(PATH=os.environ['PATH'], MOCK=parent, BREAK_AT=phase,
+                    GITHUB_REPOSITORY=repo['full_name'], GITHUB_SHA=self.sha,
+                    GITHUB_REF='refs/heads/main', GITHUB_ACTOR_ID=str(gate.OWNER_ID),
+                    GITHUB_EVENT_NAME='workflow_dispatch', BUILD_RUN='1', OWNER_RESULT='2',
+                    INDEPENDENT_RESULT='3', LAB_RESULT='4')
+                proc = subprocess.run(['bash','-c',mock], env=environment, cwd=Path(gate.__file__).resolve().parents[1],
+                                      timeout=30, capture_output=True, text=True)
+                self.assertEqual(proc.returncode==0, phase=='never', proc.stderr)
+                self.assertEqual((folder / 'events').read_text().splitlines(), ['verify']*6+expected)
